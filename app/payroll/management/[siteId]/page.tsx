@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -477,9 +477,6 @@ export default function SiteManagementPage() {
           <Card>
             <CardHeader>
               <CardTitle>{siteConfig.siteName} — Payroll Summary</CardTitle>
-              <CardDescription>
-                Ringkasan otomatis dari komponen gaji, aturan lembur, dan potongan untuk periode ini.
-              </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
               <div className="rounded-lg border p-4">
@@ -611,12 +608,7 @@ export default function SiteManagementPage() {
         {/* 3. Adjustments Tab */}
         <TabsContent value="adjustments" className="space-y-4">
           <div className="flex items-center justify-between">
-            <div>
-              <h3 className="text-lg font-semibold">Payroll Adjustments</h3>
-              <p className="text-sm text-muted-foreground">
-                Tambahan/potongan satu kali (misal rapel koreksi bulan lalu yang sudah Finalized).
-              </p>
-            </div>
+            <h3 className="text-lg font-semibold">Payroll Adjustments</h3>
             <Button disabled={isFinalized} onClick={() => setAddAdjustmentOpen(true)}>
               <Plus className="mr-2 h-4 w-4" />
               Add Adjustment
@@ -775,11 +767,6 @@ export default function SiteManagementPage() {
                   ? `${siteConfig.siteName} — Finalized & Locked`
                   : `Finalize & Lock Payroll (${siteConfig.siteName})`}
               </CardTitle>
-              <CardDescription>
-                {isFinalized
-                  ? 'Snapshot payroll sudah dikunci permanen dan siap diterbitkan ke Manage Payslip serta Monthly Recap.'
-                  : 'Setelah dikunci, seluruh edit manual, import Excel, perubahan cut-off, dan perubahan absen backdate untuk periode ini akan diblokir.'}
-              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-3 rounded-lg border bg-background p-4 sm:grid-cols-2 lg:grid-cols-4 text-sm">
