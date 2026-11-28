@@ -690,9 +690,6 @@ export default function SiteManagementPage() {
                 <AlertCircle className="h-5 w-5 text-amber-600" />
                 Issues & Validation
               </CardTitle>
-              <CardDescription>
-                Pengecekan otomatis proteksi payroll (non-blocking info vs hal yang perlu dikonfirmasi HR).
-              </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-4 text-sm">
@@ -725,9 +722,6 @@ export default function SiteManagementPage() {
                 <History className="h-5 w-5 text-muted-foreground" />
                 Audit Log — {siteConfig.siteName}
               </CardTitle>
-              <CardDescription>
-                Rekam jejak seluruh perubahan manual, import Excel, perubahan Cut-Off, adjustment, dan penguncian payroll.
-              </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="overflow-x-auto rounded-lg border">
@@ -735,7 +729,7 @@ export default function SiteManagementPage() {
                   <TableHeader className="bg-muted/40">
                     <TableRow>
                       <TableHead>Waktu</TableHead>
-                      <TableHead>Actor</TableHead>
+                      <TableHead>Nama</TableHead>
                       <TableHead>Action</TableHead>
                       <TableHead>Target</TableHead>
                       <TableHead>Detail Perubahan</TableHead>
