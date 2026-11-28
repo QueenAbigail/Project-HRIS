@@ -1252,49 +1252,131 @@ export default function SiteManagementPage() {
 
       {/* Dialog 4: Set Cut-Off + Default Effective Days */}
       <Dialog open={cutoffDialogOpen} onOpenChange={setCutoffDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Set Cut-Off & Hari Kerja Site</DialogTitle>
-            <DialogDescription>
-              Atur tanggal tutup buku bulanan dan default hari kerja efektif khusus untuk {siteConfig.siteName}.
-            </DialogDescription>
+        <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-2xl lg:max-w-3xl">
+          <DialogHeader className="shrink-0">
+            <DialogTitle>Set Cut-Off — {siteConfig.siteName}</DialogTitle>
+            <DialogDescription>{cutoffSummary.periodLabel}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="site-cutoff-select">Jadwal Cut-Off Bulanan</Label>
-              <Select value={draftCutoff} onValueChange={(v: CutoffOption) => setDraftCutoff(v)}>
-                <SelectTrigger id="site-cutoff-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {cutoffChoices.map((choice) => (
-                    <SelectItem key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="site-effective-days">Default Hari Kerja Efektif (Pembagi Prorate & Alpha)</Label>
-              <Input
-                id="site-effective-days"
-                type="number"
-                min={1}
-                max={31}
-                value={draftEffectiveDays}
-                onChange={(e) => setDraftEffectiveDays(e.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Dipakai untuk hitung prorate karyawan baru atau penalty jika admin input Alpha manual di site tanpa jadwal.
-              </p>
-            </div>
-          </div>
-          <DialogFooter>
+          {(() => {
+            const draftCutoffSummary = computeCutoffSummary(draftCutoff)
+            const draftDays = Math.max(1, Math.min(31, Number(draftEffectiveDays) || defaultEffectiveDays))
+            const isChanged = draftCutoff !== cutoffDay || draftDays !== defaultEffectiveDays
+
+            return (
+              <div className="min-h-0 flex-1 overflow-y-auto py-1 pr-1">
+                <div className="grid gap-5 md:grid-cols-12">
+                  {/* Left Column: Settings */}
+                  <div className="space-y-4 md:col-span-7">
+                    <div className="rounded-lg border bg-muted/20 p-4">
+                      <div className="mb-3 flex items-center justify-between">
+                        <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                          Jadwal Cut-Off
+                        </span>
+                        <span className="text-xs text-muted-foreground">Tutup buku bulanan</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="site-cutoff-select" className="text-xs">
+                          Tanggal Cut-Off
+                        </Label>
+                        <Select value={draftCutoff} onValueChange={(v: CutoffOption) => setDraftCutoff(v)}>
+                          <SelectTrigger id="site-cutoff-select" className="bg-background">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {cutoffChoices.map((choice) => (
+                              <SelectItem key={choice.value} value={choice.value}>
+                                {choice.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border bg-muted/20 p-4">
+                      <div className="mb-3 flex items-center justify-between">
+                        <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                          Hari Kerja Efektif
+                        </span>
+                        <span className="text-xs text-muted-foreground">Pembagi prorate & Alpha</span>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="site-effective-days" className="text-xs">
+                          Default Hari Kerja
+                        </Label>
+                        <div className="relative flex items-center">
+                          <Input
+                            id="site-effective-days"
+                            type="number"
+                            min={1}
+                            max={31}
+                            value={draftEffectiveDays}
+                            onChange={(e) => setDraftEffectiveDays(e.target.value)}
+                            className="bg-background pr-12 font-medium tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                          />
+                          <span className="pointer-events-none absolute right-3 text-xs text-muted-foreground">
+                            hari
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Right Column: Live Period Preview */}
+                  <div className="flex flex-col justify-between rounded-lg border bg-muted/30 p-4 md:col-span-5">
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between border-b pb-2.5">
+                        <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                          Ringkasan Periode
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            isChanged
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-muted text-muted-foreground'
+                          }`}
+                        >
+                          {isChanged ? 'Perubahan' : 'Aktif'}
+                        </span>
+                      </div>
+
+                      <div className="space-y-2.5 text-sm">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Jadwal</span>
+                          <span className="font-medium text-right">{draftCutoffSummary.cutoffLabel}</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Rentang Tanggal</span>
+                          <span className="font-medium tabular-nums text-right">
+                            {draftCutoffSummary.cutoffRange}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Hari Kerja</span>
+                          <span className="font-medium tabular-nums">{draftDays} hari</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted-foreground">Karyawan Site</span>
+                          <span className="font-medium tabular-nums">
+                            {calculatedEmployees.length} karyawan
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 border-t pt-3 text-xs text-muted-foreground">
+                      Berlaku untuk seluruh perhitungan absensi & prorate di {siteConfig.siteName}.
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
+          <DialogFooter className="shrink-0 border-t pt-3">
             <Button variant="outline" onClick={() => setCutoffDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleSaveCutoff}>Save Cut-Off</Button>
+            <Button onClick={handleSaveCutoff}>Save Changes</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
