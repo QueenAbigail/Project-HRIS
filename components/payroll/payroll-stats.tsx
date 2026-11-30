@@ -1,13 +1,12 @@
 'use client'
 
-import { Card, CardContent } from '@/components/ui/card'
 import { Wallet, Clock, ReceiptText, CheckCircle2 } from 'lucide-react'
 import { formatCurrency } from '@/lib/currency'
 
 export interface PayrollDashboardStatsData {
   netPayroll: number
   grossPayroll: number
-  netChangeLabel: string
+  netChangeLabel?: string
   overtimeCost: number
   overtimeHours: number
   deductionsTotal: number
@@ -19,72 +18,54 @@ export interface PayrollDashboardStatsData {
 }
 
 export function PayrollStats({ data }: { data: PayrollDashboardStatsData }) {
-  const cards = [
+  const items = [
     {
       title: 'Total Net Payroll',
       value: formatCurrency(data.netPayroll),
-      badge: data.netChangeLabel,
-      badgeTone: 'text-emerald-700 bg-emerald-50 border-emerald-200',
-      icon: Wallet,
       sub: `Gross ${formatCurrency(data.grossPayroll)}`,
+      icon: Wallet,
+      subClass: 'text-muted-foreground',
     },
     {
       title: 'Total Overtime',
       value: formatCurrency(data.overtimeCost),
-      badge: `${data.overtimeHours} jam`,
-      badgeTone: 'text-sky-700 bg-sky-50 border-sky-200',
+      sub: `${data.overtimeHours.toLocaleString('id-ID')} jam · Fixed, Holiday & BKO`,
       icon: Clock,
-      sub: 'Fixed, Holiday & BKO OT',
+      subClass: 'text-muted-foreground',
     },
     {
       title: 'Total Deductions',
       value: formatCurrency(data.deductionsTotal),
-      badge: data.alphaEmployees > 0 ? `${data.alphaEmployees} Alpha` : 'Nihil Alpha',
-      badgeTone:
+      sub:
         data.alphaEmployees > 0
-          ? 'text-red-700 bg-red-50 border-red-200'
-          : 'text-muted-foreground bg-muted border-border',
+          ? `Potongan tetap & ${data.alphaEmployees} karyawan Alpha`
+          : 'Potongan tetap (nihil Alpha)',
       icon: ReceiptText,
-      sub: 'Potongan tetap & penalty',
+      subClass: data.alphaEmployees > 0 ? 'text-red-600' : 'text-muted-foreground',
     },
     {
       title: 'Progres Site',
       value: `${data.finalizedSites} / ${data.totalSites} Finalized`,
-      badge:
+      sub:
         data.nearCutoffCount > 0
-          ? `${data.nearCutoffCount} dekat cut-off`
-          : data.finalizedSites === data.totalSites
-            ? 'Semua beres'
-            : 'Sesuai jadwal',
-      badgeTone:
-        data.nearCutoffCount > 0
-          ? 'text-amber-800 bg-amber-50 border-amber-200'
-          : 'text-emerald-700 bg-emerald-50 border-emerald-200',
+          ? `${data.totalEmployees} karyawan · ${data.nearCutoffCount} dekat cut-off`
+          : `${data.totalEmployees} karyawan aktif`,
       icon: CheckCircle2,
-      sub: `${data.totalEmployees} karyawan aktif`,
+      subClass: data.nearCutoffCount > 0 ? 'text-amber-700 font-medium' : 'text-muted-foreground',
     },
   ]
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {cards.map((card) => (
-        <Card key={card.title} className="border-border bg-card">
-          <CardContent className="p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                <card.icon className="size-3.5 text-primary" aria-hidden="true" />
-                <span>{card.title}</span>
-              </div>
-              <span
-                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium tabular-nums ${card.badgeTone}`}
-              >
-                {card.badge}
-              </span>
-            </div>
-            <p className="mt-2 text-xl font-bold tracking-tight tabular-nums">{card.value}</p>
-            <p className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">{card.sub}</p>
-          </CardContent>
-        </Card>
+    <div className="grid divide-y rounded-xl border bg-card sm:grid-cols-2 sm:divide-x sm:divide-y-0 lg:grid-cols-4">
+      {items.map((item) => (
+        <div key={item.title} className="px-4 py-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <item.icon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="truncate">{item.title}</span>
+          </div>
+          <p className="mt-1 text-lg font-bold tracking-tight tabular-nums">{item.value}</p>
+          <p className={`mt-0.5 truncate text-xs tabular-nums ${item.subClass}`}>{item.sub}</p>
+        </div>
       ))}
     </div>
   )
