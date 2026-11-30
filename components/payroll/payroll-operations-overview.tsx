@@ -58,11 +58,11 @@ const readinessMeta: Record<
   },
 }
 
-const activityBadgeMeta: Record<DashboardActivityCategory, string> = {
-  edit: 'border-amber-200 bg-amber-50 text-amber-800',
-  adjustment: 'border-purple-200 bg-purple-50 text-purple-700',
-  cutoff_lock: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-  payslip: 'border-sky-200 bg-sky-50 text-sky-700',
+const activityDotClass: Record<DashboardActivityCategory, string> = {
+  edit: 'bg-amber-500',
+  adjustment: 'bg-slate-400',
+  cutoff_lock: 'bg-emerald-500',
+  payslip: 'bg-sky-500',
 }
 
 interface PayrollOperationsOverviewProps {
@@ -93,11 +93,9 @@ export function PayrollOperationsOverview({ readiness, activities }: PayrollOper
             <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
             <h2 className="text-sm font-semibold">Payroll Readiness</h2>
           </div>
-          <div className="flex items-center gap-1.5 text-xs">
+          <div className="flex items-center gap-2 text-xs">
             {urgentCount > 0 && (
-              <Badge variant="outline" className="border-amber-200 bg-amber-50 px-2 py-0 text-[11px] text-amber-800">
-                {urgentCount} Urgent
-              </Badge>
+              <span className="font-medium text-amber-700">{urgentCount} Urgent ·</span>
             )}
             <span className="text-muted-foreground tabular-nums">
               {finalizedCount}/{readiness.length} Finalized
@@ -118,10 +116,10 @@ export function PayrollOperationsOverview({ readiness, activities }: PayrollOper
               <Link
                 key={site.siteId}
                 href={`/payroll/management/${site.siteId}`}
-                className={`group flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 transition ${meta.rowClass}`}
+                className={`group block rounded-lg border px-3 py-2.5 transition ${meta.rowClass}`}
               >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <StatusIcon
                       className={`size-3.5 shrink-0 ${
                         site.status === 'near_cutoff'
@@ -133,32 +131,36 @@ export function PayrollOperationsOverview({ readiness, activities }: PayrollOper
                       aria-hidden="true"
                     />
                     <span className="truncate text-sm font-semibold">{site.siteName}</span>
-                    <Badge variant="outline" className={`px-1.5 py-0 text-[10px] ${meta.badgeClass}`}>
+                    <Badge
+                      variant="outline"
+                      className={`shrink-0 px-1.5 py-0 text-[10px] ${meta.badgeClass}`}
+                    >
                       {badgeText}
                     </Badge>
                   </div>
-                  <p className="mt-1 truncate pl-5 text-xs text-muted-foreground tabular-nums">
-                    {site.employees} karyawan · {site.cutoffLabel} ·{' '}
-                    {site.issuesCount > 0 ? `${site.issuesCount} issue` : site.payslipNote}
-                  </p>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span className="text-xs font-semibold tabular-nums text-foreground">
+                      {formatCurrency(site.netPayroll)}
+                    </span>
+                    <ArrowUpRight
+                      className="size-3.5 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                      aria-hidden="true"
+                    />
+                  </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2 text-right">
-                  <span className="text-xs font-semibold tabular-nums text-foreground">
-                    {formatCurrency(site.netPayroll)}
-                  </span>
-                  <ArrowUpRight
-                    className="size-3.5 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
-                    aria-hidden="true"
-                  />
-                </div>
+                <p className="mt-1 truncate pl-5 text-xs text-muted-foreground tabular-nums">
+                  {site.employees} karyawan · {site.cutoffLabel} ·{' '}
+                  {site.issuesCount > 0 ? `${site.issuesCount} issue perlu dicek` : site.payslipNote}
+                </p>
               </Link>
             )
           })}
         </div>
       </div>
 
-      {/* Right: Payroll Activity (Cross-Site Audit Log) */}
+      {/* Right: Payroll Activity (Cross-Site Audit Log - Gaya A) */}
       <div className="flex flex-col rounded-xl border bg-card lg:col-span-7">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
           <div className="flex items-center gap-2">
@@ -166,7 +168,7 @@ export function PayrollOperationsOverview({ readiness, activities }: PayrollOper
             <h2 className="text-sm font-semibold">Payroll Activity</h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="inline-flex rounded-lg bg-muted p-0.5 text-[11px]">
             {(
               [
                 { key: 'all', label: 'Semua' },
@@ -179,10 +181,10 @@ export function PayrollOperationsOverview({ readiness, activities }: PayrollOper
                 key={tab.key}
                 type="button"
                 onClick={() => setActivityFilter(tab.key)}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium transition ${
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
                   activityFilter === tab.key
-                    ? 'bg-primary text-primary-foreground'
-                    : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 {tab.label}
@@ -198,27 +200,26 @@ export function PayrollOperationsOverview({ readiness, activities }: PayrollOper
             </p>
           ) : (
             filteredActivities.map((item) => (
-              <div key={item.id} className="py-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                    <Badge
-                      variant="outline"
-                      className={`px-1.5 py-0 text-[10px] ${activityBadgeMeta[item.category]}`}
-                    >
-                      {item.actionLabel}
-                    </Badge>
-                    <Badge variant="outline" className="px-1.5 py-0 text-[10px] text-muted-foreground">
-                      {item.siteName}
-                    </Badge>
-                    <span className="truncate text-xs font-semibold text-foreground">{item.target}</span>
+              <div key={item.id} className="flex items-start gap-3 py-2.5">
+                <span
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${activityDotClass[item.category]}`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="truncate text-xs text-muted-foreground">
+                      <span className="font-semibold text-foreground">{item.actorName}</span>
+                      <span> · {item.actionLabel}</span>
+                      <span className="font-medium text-foreground"> — {item.target}</span>
+                    </p>
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {item.timestamp}
+                    </span>
                   </div>
-                  <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                    {item.timestamp}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                  <p className="truncate">{item.detail}</p>
-                  <span className="shrink-0 font-medium text-foreground/80">{item.actorName}</span>
+                  <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                    <p className="truncate">{item.detail}</p>
+                    <span className="shrink-0 text-[11px]">{item.siteName}</span>
+                  </div>
                 </div>
               </div>
             ))
