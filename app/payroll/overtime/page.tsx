@@ -94,7 +94,6 @@ export default function ManageOvertimePage() {
     <div className="space-y-6 p-6">
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Manage Overtime</h1>
-        <p className="mt-2 text-muted-foreground">Configure overtime multiplier rules for different overtime types</p>
       </div>
 
       {actionError && (
