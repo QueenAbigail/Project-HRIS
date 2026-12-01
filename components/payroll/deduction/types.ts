@@ -26,13 +26,13 @@ export interface DeductionRuleFormValues {
 export const deductionTypeGroups: {
   id: DeductionType
   name: string
-  description: string
+  description?: string
   color: string
 }[] = [
   { id: 'tax', name: 'Tax', description: 'Income tax and government levies', color: 'text-red-600 dark:text-red-400' },
   { id: 'insurance', name: 'Social Insurance', description: 'BPJS and employment insurance', color: 'text-blue-600 dark:text-blue-400' },
-  { id: 'health', name: 'Health Insurance', description: 'Health insurance contributions', color: 'text-green-600 dark:text-green-400' },
-  { id: 'pension', name: 'Pension', description: 'Pension and retirement funds', color: 'text-amber-600 dark:text-amber-400' },
+  { id: 'health', name: 'Health Insurance', color: 'text-green-600 dark:text-green-400' },
+  { id: 'pension', name: 'Pension', color: 'text-amber-600 dark:text-amber-400' },
   { id: 'special', name: 'Special', description: 'Debts and other special deductions', color: 'text-purple-600 dark:text-purple-400' },
 ]
 

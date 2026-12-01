@@ -96,7 +96,6 @@ export default function ManageDeductionPage() {
     <div className="space-y-6 p-6">
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">Manage Deduction</h1>
-        <p className="mt-2 text-muted-foreground">Configure salary deduction rules and rates</p>
       </div>
 
       <div className="flex justify-end">
