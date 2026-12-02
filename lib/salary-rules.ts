@@ -32,7 +32,12 @@ const toRecord = (rule: SalaryRule, siteBaseSalary: number | null) => {
   }
 }
 
-export function summarizeRules(rules: SalaryRule[], today: string, siteBaseSalary: number | null) {
+export function summarizeRules(
+  rules: SalaryRule[],
+  today: string,
+  siteBaseSalary: number | null,
+  scheduledSiteWage?: { minimumWage: number; effectiveDate: string } | null,
+) {
   const sorted = [...rules].sort((a, b) => a.effectiveDate.getTime() - b.effectiveDate.getTime())
 
   let current: SalaryRule | null = null
@@ -42,10 +47,16 @@ export function summarizeRules(rules: SalaryRule[], today: string, siteBaseSalar
     else if (!scheduled) scheduled = rule
   }
 
+  const scheduledBaseSalary = scheduled
+    ? scheduledSiteWage && scheduledSiteWage.effectiveDate <= fromDbDate(scheduled.effectiveDate)
+      ? scheduledSiteWage.minimumWage
+      : Number(scheduled.minimumWage)
+    : null
+
   // A position's first allowance applies immediately; later changes start the month after.
   return {
     current: current ? toRecord(current, siteBaseSalary) : null,
-    scheduled: scheduled ? toRecord(scheduled, siteBaseSalary) : null,
+    scheduled: scheduled ? toRecord(scheduled, scheduledBaseSalary) : null,
     pendingEffectiveDate: firstOfMonth(today, current ? 1 : 0),
   }
 }

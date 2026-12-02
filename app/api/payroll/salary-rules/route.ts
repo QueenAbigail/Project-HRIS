@@ -53,7 +53,12 @@ export async function GET() {
           positionId,
           positionName: nameById.get(positionId)!,
           employeeCount: counts.get(positionId) ?? 0,
-          ...summarizeRules(siteRules.filter((r) => r.positionId === positionId), today, siteBaseSalary),
+          ...summarizeRules(
+            siteRules.filter((r) => r.positionId === positionId),
+            today,
+            siteBaseSalary,
+            wage.scheduled,
+          ),
         }))
         .sort((a, b) => a.positionName.localeCompare(b.positionName))
 
