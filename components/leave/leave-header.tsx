@@ -78,10 +78,27 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
   const [filtersError, setFiltersError] = useState(false)
   const [customRange, setCustomRange] = useState({ start: '', end: '' })
   const [rangeSelection, setRangeSelection] = useState('this-month')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [rangePopoverOpen, setRangePopoverOpen] = useState(false)
+
+  const formatLocalYmd = (date: Date) => {
+    const y = date.getFullYear()
+    const m = String(date.getMonth() + 1).padStart(2, '0')
+    const d = String(date.getDate()).padStart(2, '0')
+    return `${y}-${m}-${d}`
+  }
+
+  useEffect(() => {
+    const syncFilters = (event: Event) => {
+      const detail = (event as CustomEvent<{ status?: string; range?: string }>).detail
+      if (detail?.status) setStatusFilter(detail.status)
+      if (detail?.range) setRangeSelection(detail.range)
+    }
+    window.addEventListener('leaveFiltersChanged', syncFilters)
+    return () => window.removeEventListener('leaveFiltersChanged', syncFilters)
+  }, [])
   const [loadingEmployees, setLoadingEmployees] = useState(false)
   const [submitting, setSubmitting] = useState(false)
-  const [validationInfo, setValidationInfo] = useState<any>(null)
 
   // Fetch leave types and departments
   useEffect(() => {
@@ -188,7 +205,6 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
           startDate: formData.startDate,
           endDate: formData.endDate,
           reason: formData.reason,
-          status: 'Approved', // Admin can directly approve
         }),
       })
 
@@ -197,11 +213,9 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
         throw new Error(error?.error || error?.message || 'Failed to create leave request')
       }
 
-      const result = await response.json()
-      setValidationInfo(result.validation)
+      await response.json()
       setFormData({ userId: '', leaveType: '', startDate: '', endDate: '', reason: '' })
       setEmployeeSearchValue('')
-      setValidationInfo(null)
       setOpenNewRequest(false)
       toast.success('Leave request submitted', {
         description: 'The leave request is now waiting for approval.',
@@ -360,25 +374,8 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
                 />
               </div>
 
-              {validationInfo && validationInfo.dayBreakdown && (
-                <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm">
-                  <div className="font-medium text-blue-900 mb-2">Leave Duration Breakdown</div>
-                  <div className="text-blue-800 space-y-1">
-                    <div>{validationInfo.dayBreakdown.summary}</div>
-                    {validationInfo.dayBreakdown.breakdown && (
-                      <div className="text-xs mt-2 text-blue-700">
-                        {validationInfo.dayBreakdown.breakdown
-                          .filter((d: any) => d.isWorking)
-                          .map((d: any) => `${d.date} (${d.dayOfWeek})`)
-                          .join(', ')}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
               <DialogFooter>
-                <Button variant="outline" onClick={() => setOpenNewRequest(false)} disabled={submitting}>
+                <Button type="button" variant="outline" onClick={() => setOpenNewRequest(false)} disabled={submitting}>
                   Cancel
                 </Button>
                 <Button type="submit" disabled={submitting}>
@@ -397,7 +394,15 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
           <Popover open={rangePopoverOpen} onOpenChange={setRangePopoverOpen}>
             <PopoverTrigger asChild>
               <Button variant="outline" className="w-full justify-between sm:w-48">
-                {rangeSelection === 'this-month' ? 'This Month' : rangeSelection === '3-months' ? '3 Months' : rangeSelection === '6-months' ? '6 Months' : 'Custom Range'}
+                {rangeSelection === 'this-month'
+                  ? 'This Month'
+                  : rangeSelection === '3-months'
+                    ? '3 Months'
+                    : rangeSelection === '6-months'
+                      ? '6 Months'
+                      : rangeSelection === 'all-time'
+                        ? 'All Time'
+                        : 'Custom Range'}
                 <ChevronsUpDown className="ml-2 size-4 opacity-50" />
               </Button>
             </PopoverTrigger>
@@ -407,15 +412,20 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
                   ['this-month', 'This Month'],
                   ['3-months', '3 Months'],
                   ['6-months', '6 Months'],
+                  ['all-time', 'All Time'],
                 ].map(([value, label]) => (
                   <Button key={value} variant="ghost" className="w-full justify-start" onClick={() => {
+                    setRangeSelection(value)
+                    setRangePopoverOpen(false)
+                    if (value === 'all-time') {
+                      window.dispatchEvent(new CustomEvent('leaveFiltersChanged', { detail: { range: 'all-time', rangeStart: '', rangeEnd: '' } }))
+                      return
+                    }
                     const today = new Date()
                     const end = new Date(today.getFullYear(), today.getMonth() + 1, 0)
                     const months = value === '3-months' ? 3 : value === '6-months' ? 6 : 1
                     const start = new Date(today.getFullYear(), today.getMonth() - months + 1, 1)
-                    setRangeSelection(value)
-                    setRangePopoverOpen(false)
-                    window.dispatchEvent(new CustomEvent('leaveFiltersChanged', { detail: { range: value, rangeStart: start.toISOString().slice(0, 10), rangeEnd: end.toISOString().slice(0, 10) } }))
+                    window.dispatchEvent(new CustomEvent('leaveFiltersChanged', { detail: { range: value, rangeStart: formatLocalYmd(start), rangeEnd: formatLocalYmd(end) } }))
                   }}>{label}</Button>
                 ))}
                 <div className="border-t pt-2">
@@ -438,7 +448,18 @@ export function LeaveHeader({ canCreateLeave = false }: LeaveHeaderProps) {
               </div>
             </PopoverContent>
           </Popover>
-          <Select defaultValue="all" onValueChange={(value) => window.dispatchEvent(new CustomEvent('leaveFiltersChanged', { detail: { status: value } }))}>
+          <Select
+            value={statusFilter}
+            onValueChange={(value) => {
+              setStatusFilter(value)
+              if (value === 'pending' && rangeSelection === 'this-month') {
+                setRangeSelection('all-time')
+                window.dispatchEvent(new CustomEvent('leaveFiltersChanged', { detail: { status: value, range: 'all-time', rangeStart: '', rangeEnd: '' } }))
+              } else {
+                window.dispatchEvent(new CustomEvent('leaveFiltersChanged', { detail: { status: value } }))
+              }
+            }}
+          >
             <SelectTrigger className="w-full sm:w-48">
               <SelectValue placeholder="Status" />
             </SelectTrigger>

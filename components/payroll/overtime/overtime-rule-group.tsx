@@ -18,10 +18,12 @@ interface OvertimeRuleGroupProps {
 export function OvertimeRuleGroup({ group, rules, onAdd, onEdit, onDelete }: OvertimeRuleGroupProps) {
   return (
     <section className="overflow-hidden rounded-lg border">
-      <div className="flex items-start justify-between border-b bg-muted/30 px-6 py-4">
+      <div className={`flex ${group.description ? 'items-start' : 'items-center'} justify-between border-b bg-muted/30 px-6 py-4`}>
         <div>
           <h2 className="text-lg font-semibold">{group.name}</h2>
-          <p className="mt-1 text-sm text-muted-foreground">{group.description}</p>
+          {group.description && (
+            <p className="mt-1 text-sm text-muted-foreground">{group.description}</p>
+          )}
         </div>
         <Badge variant="secondary">
           {rules.length} rule{rules.length !== 1 ? 's' : ''}

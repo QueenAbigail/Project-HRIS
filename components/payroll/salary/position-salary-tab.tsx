@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
-import { AlertTriangle, CalendarClock, Edit2, Info, MapPin, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Building2, Edit2, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -28,7 +28,6 @@ import {
 import { AddPositionPicker } from './add-position-picker'
 import { AllowanceDialog, type AllowanceTarget } from './allowance-dialog'
 import {
-  formatDate,
   formatRupiah,
   type PositionRow,
   type PositionSalaryResponse,
@@ -56,28 +55,22 @@ export function PositionSalaryTab() {
   const [removing, setRemoving] = useState<RemoveTarget | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const handleSubmit = async (siteId: string, positionId: string, positionAllowance: number) => {
+  const handleSubmit = async (
+    siteId: string,
+    positionId: string,
+    positionAllowance: number,
+    customBaseSalary: number | null,
+  ) => {
     const res = await fetch(ENDPOINT, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ siteId, positionId, positionAllowance }),
+      body: JSON.stringify({ siteId, positionId, positionAllowance, customBaseSalary }),
     })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return (body.error as string) ?? 'Failed to save position allowance'
+    if (!res.ok) return (body.error as string) ?? 'Failed to save position salary'
     await mutate()
     setEditing(null)
     return null
-  }
-
-  const cancelScheduled = async (id: string) => {
-    setActionError(null)
-    const res = await fetch(`${ENDPOINT}/${id}`, { method: 'DELETE' })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      setActionError(body.error ?? 'Failed to cancel scheduled change')
-      return
-    }
-    await mutate()
   }
 
   const confirmRemove = async () => {
@@ -96,7 +89,7 @@ export function PositionSalaryTab() {
 
   const openEditor = (site: SitePositions, row: PositionRow) => {
     if (site.minimumWage === null) return
-    setEditing({ siteId: site.siteId, siteName: site.siteName, minimumWage: site.minimumWage, row })
+    setEditing({ siteId: site.siteId, siteName: site.siteName, siteBaseSalary: site.minimumWage, row })
   }
 
   const addPosition = (site: SitePositions, position: { id: string; name: string }) =>
@@ -134,15 +127,6 @@ export function PositionSalaryTab() {
         </p>
       )}
 
-      <div className="flex gap-3 rounded-lg border bg-muted/40 p-4">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-        <ul className="space-y-1 text-sm text-muted-foreground">
-          <li>Each site lists the positions that have employees there. Use Add another position for any other.</li>
-          <li>Base salary = the site&apos;s minimum wage + the position allowance.</li>
-          <li>A changed allowance takes effect on the 1st of next month, so the current cut-off period is not affected.</li>
-        </ul>
-      </div>
-
       {data?.sites.length === 0 && (
         <div className="rounded-lg border p-6 text-sm text-muted-foreground">
           No sites found. Add a site in Map Site first.
@@ -159,12 +143,10 @@ export function PositionSalaryTab() {
             <CardHeader>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <MapPin className="h-5 w-5 text-muted-foreground" />
+                  <Building2 className="h-5 w-5 text-muted-foreground" />
                   <div>
                     <CardTitle>{site.siteName}</CardTitle>
-                    <CardDescription>
-                      {site.siteCode} • Minimum Wage: {noWage ? 'Not set' : formatRupiah(site.minimumWage!)}
-                    </CardDescription>
+                    <CardDescription>{site.siteCode}</CardDescription>
                   </div>
                 </div>
                 <Badge variant="secondary">
@@ -174,7 +156,7 @@ export function PositionSalaryTab() {
               {noWage && (
                 <div className="mt-3 flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm">
                   <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />
-                  Set this site&apos;s minimum wage in Manage Base Salary before setting position allowances.
+                  Set this site&apos;s base salary in Manage Base Salary before setting position allowances.
                 </div>
               )}
             </CardHeader>
@@ -202,50 +184,53 @@ export function PositionSalaryTab() {
                   <TableBody>
                     {site.rows.length === 0 && (
                       <TableRow>
-                        <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
+                        <TableCell colSpan={6} className="py-6 text-center text-sm text-muted-foreground">
                           No employees at this site yet. Add a position below to set its allowance.
                         </TableCell>
                       </TableRow>
                     )}
-                    {site.rows.map((row) => (
-                      <TableRow key={row.positionId}>
-                        <TableCell className="font-medium">{row.positionName}</TableCell>
-                        <TableCell className="w-[72px] px-2 text-center text-sm">{row.employeeCount}</TableCell>
-                        <TableCell className="w-[150px] text-right text-sm">
-                          {site.minimumWage !== null ? formatRupiah(site.minimumWage) : <span className="text-muted-foreground">Not set</span>}
-                        </TableCell>
-                        <TableCell className="w-[150px] text-right text-sm">
-                          {row.current ? formatRupiah(row.current.positionAllowance) : <span className="text-muted-foreground">Not set</span>}
-                        </TableCell>
-                        <TableCell className="w-[150px] text-right font-medium">
-                          {row.current && site.minimumWage !== null
-                            ? formatRupiah(site.minimumWage + row.current.positionAllowance)
-                            : <span className="font-normal text-muted-foreground">-</span>}
-                        </TableCell>
-                        <TableCell className="w-[96px] space-x-1 px-2 text-right">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={noWage}
-                            onClick={() => openEditor(site, row)}
-                            aria-label={`Edit allowance for ${row.positionName}`}
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={!row.current && !row.scheduled}
-                            onClick={() => setRemoving({ siteId: site.siteId, siteName: site.siteName, row })}
-                            aria-label={`Remove allowance for ${row.positionName}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {site.rows.map((row) => {
+                      const effectiveBase = row.current ? row.current.baseSalary : site.minimumWage
+                      return (
+                        <TableRow key={row.positionId}>
+                          <TableCell className="font-medium">{row.positionName}</TableCell>
+                          <TableCell className="w-[72px] px-2 text-center text-sm">{row.employeeCount}</TableCell>
+                          <TableCell className="w-[150px] text-right text-sm">
+                            {effectiveBase !== null ? formatRupiah(effectiveBase) : <span className="text-muted-foreground">Not set</span>}
+                          </TableCell>
+                          <TableCell className="w-[150px] text-right text-sm">
+                            {row.current ? formatRupiah(row.current.positionAllowance) : <span className="text-muted-foreground">Not set</span>}
+                          </TableCell>
+                          <TableCell className="w-[150px] text-right font-medium">
+                            {row.current && effectiveBase !== null
+                              ? formatRupiah(effectiveBase + row.current.positionAllowance)
+                              : <span className="font-normal text-muted-foreground">-</span>}
+                          </TableCell>
+                          <TableCell className="w-[96px] space-x-1 px-2 text-right">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={noWage}
+                              onClick={() => openEditor(site, row)}
+                              aria-label={`Edit salary for ${row.positionName}`}
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={!row.current && !row.scheduled}
+                              onClick={() => setRemoving({ siteId: site.siteId, siteName: site.siteName, row })}
+                              aria-label={`Remove salary for ${row.positionName}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
                     <TableRow className="hover:bg-transparent">
-                      <TableCell colSpan={5}>
+                      <TableCell colSpan={6}>
                         <AddPositionPicker
                           options={options}
                           disabled={noWage}

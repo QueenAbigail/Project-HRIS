@@ -1,33 +1,229 @@
-import { AlertTriangle, CheckCircle2, Clock3, FileText, LockKeyhole, Send } from 'lucide-react'
+'use client'
 
-const activities = [
-  { label: 'Payroll calculation completed', detail: 'March 2026 · 247 employees processed', time: 'Today, 12:00 AM', icon: CheckCircle2, tone: 'text-success' },
-  { label: 'Attendance validation needs review', detail: '2 employees have missing records', time: 'Requires attention', icon: AlertTriangle, tone: 'text-amber-500' },
-  { label: 'Payslips are ready to send', detail: '247 payslips available for delivery', time: 'Not sent yet', icon: FileText, tone: 'text-primary' },
-]
+import { useMemo, useState } from 'react'
+import Link from 'next/link'
+import { ArrowRight, ArrowUpRight, History, ShieldCheck } from 'lucide-react'
+import { formatCurrency } from '@/lib/currency'
 
-export function PayrollOperationsOverview() {
+export type ReadinessStatus = 'near_cutoff' | 'draft' | 'finalized'
+
+export interface SiteReadinessItem {
+  siteId: string
+  siteName: string
+  employees: number
+  cutoffLabel: string
+  daysToCutoff: number | null
+  issuesCount: number
+  netPayroll: number
+  status: ReadinessStatus
+  payslipNote: string
+}
+
+export type DashboardActivityCategory = 'edit' | 'adjustment' | 'cutoff_lock' | 'payslip'
+
+export interface DashboardActivityItem {
+  id: string
+  siteId: string
+  siteName: string
+  timestamp: string
+  actorName: string
+  actionLabel: string
+  category: DashboardActivityCategory
+  target: string
+  detail: string
+}
+
+const readinessMeta: Record<
+  ReadinessStatus,
+  { label: string; dotClass: string; statusTextClass: string }
+> = {
+  near_cutoff: {
+    label: 'Mendekati Cut-Off',
+    dotClass: 'bg-amber-500',
+    statusTextClass: 'text-amber-700',
+  },
+  draft: {
+    label: 'Draft',
+    dotClass: 'bg-slate-400',
+    statusTextClass: 'text-muted-foreground',
+  },
+  finalized: {
+    label: 'Finalized',
+    dotClass: 'bg-emerald-500',
+    statusTextClass: 'text-emerald-700',
+  },
+}
+
+const activityDotClass: Record<DashboardActivityCategory, string> = {
+  edit: 'bg-amber-500',
+  adjustment: 'bg-slate-400',
+  cutoff_lock: 'bg-emerald-500',
+  payslip: 'bg-sky-500',
+}
+
+interface PayrollOperationsOverviewProps {
+  readiness: SiteReadinessItem[]
+  activities: DashboardActivityItem[]
+}
+
+export function PayrollOperationsOverview({ readiness, activities }: PayrollOperationsOverviewProps) {
+  const [activityFilter, setActivityFilter] = useState<'all' | DashboardActivityCategory>('all')
+
+  const finalizedCount = readiness.filter((r) => r.status === 'finalized').length
+  const urgentCount = readiness.filter((r) => r.status === 'near_cutoff').length
+
+  const filteredActivities = useMemo(() => {
+    if (activityFilter === 'all') return activities
+    return activities.filter((item) => item.category === activityFilter)
+  }, [activities, activityFilter])
+
   return (
-    <section className="grid gap-4 lg:grid-cols-[1.05fr_1.95fr]" aria-label="Payroll operations overview">
-      <div className="rounded-xl border bg-card p-5">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <p className="text-sm font-medium text-muted-foreground">Payroll readiness</p>
-            <h2 className="mt-1 text-xl font-semibold">Action required</h2>
+    <section
+      className="grid items-stretch gap-4 lg:grid-cols-12"
+      aria-label="Payroll readiness and cross-site audit log"
+    >
+      {/* Left: Payroll Readiness per Site (Seragam Gaya A) */}
+      <div className="flex flex-col rounded-xl border bg-card lg:col-span-5">
+        <div className="flex min-h-[48px] items-center justify-between border-b px-4 py-2.5">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="size-4 text-primary" aria-hidden="true" />
+            <h2 className="text-sm font-semibold">Payroll Readiness</h2>
           </div>
-          <span className="flex size-10 items-center justify-center rounded-lg bg-amber-500/10 text-amber-500"><AlertTriangle className="size-5" aria-hidden="true" /></span>
+          <div className="flex items-center gap-1.5 text-xs tabular-nums">
+            {urgentCount > 0 && (
+              <>
+                <span className="font-medium text-amber-700">{urgentCount} Urgent</span>
+                <span className="text-muted-foreground/50">·</span>
+              </>
+            )}
+            <span className="text-muted-foreground">
+              {finalizedCount}/{readiness.length} Finalized
+            </span>
+          </div>
         </div>
-        <p className="mt-4 text-sm leading-6 text-muted-foreground">Resolve the remaining validation issue before finalizing this payroll period.</p>
-        <div className="mt-5 space-y-3">
-          <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3"><Clock3 className="size-4 text-amber-500" aria-hidden="true" /><span className="text-sm">2 missing attendance records</span></div>
-          <div className="flex items-center gap-3 rounded-lg border bg-muted/20 p-3"><LockKeyhole className="size-4 text-muted-foreground" aria-hidden="true" /><span className="text-sm text-muted-foreground">Finalize after validation clears</span></div>
+
+        <div className="max-h-[340px] divide-y overflow-y-auto px-4">
+          {readiness.map((site) => {
+            const meta = readinessMeta[site.status]
+            const statusText =
+              site.status === 'near_cutoff' && site.daysToCutoff !== null
+                ? `Cut-Off ${site.daysToCutoff}h lagi`
+                : meta.label
+
+            return (
+              <Link
+                key={site.siteId}
+                href={`/payroll/management/${site.siteId}`}
+                className="group -mx-4 flex items-start gap-3 px-4 py-2.5 transition hover:bg-muted/40"
+              >
+                <span
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${meta.dotClass}`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className="truncate text-xs font-semibold text-foreground group-hover:underline">
+                      {site.siteName}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1 text-xs font-semibold tabular-nums text-foreground">
+                      {formatCurrency(site.netPayroll)}
+                      <ArrowUpRight
+                        className="size-3 text-muted-foreground transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-foreground"
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-muted-foreground tabular-nums">
+                      {site.employees} karyawan · {site.cutoffLabel} ·{' '}
+                      {site.issuesCount > 0 ? `${site.issuesCount} issue` : site.payslipNote}
+                    </span>
+                    <span className={`shrink-0 text-[11px] font-medium ${meta.statusTextClass}`}>
+                      {statusText}
+                    </span>
+                  </div>
+                </div>
+              </Link>
+            )
+          })}
+        </div>
+
+        <div className="mt-auto flex items-center justify-between rounded-b-xl border-t bg-muted/30 px-4 py-2.5 text-[11px] text-muted-foreground">
+          <span>Klik site untuk review &amp; finalize</span>
+          <Link
+            href="/payroll/management"
+            className="inline-flex items-center gap-1 font-medium text-foreground hover:underline"
+          >
+            Payroll Management
+            <ArrowRight className="size-3" aria-hidden="true" />
+          </Link>
         </div>
       </div>
 
-      <div className="rounded-xl border bg-card p-5">
-        <div className="flex items-center justify-between gap-4"><div><p className="text-sm font-medium text-muted-foreground">Payroll activity</p><h2 className="mt-1 text-xl font-semibold">March 2026 processing</h2></div><Send className="size-5 text-muted-foreground" aria-hidden="true" /></div>
-        <div className="mt-5 divide-y">
-          {activities.map(({ label, detail, time, icon: Icon, tone }) => <div key={label} className="flex items-start gap-3 py-3 first:pt-0 last:pb-0"><Icon className={`mt-0.5 size-4 shrink-0 ${tone}`} aria-hidden="true" /><div className="min-w-0 flex-1"><p className="text-sm font-medium">{label}</p><p className="mt-1 text-xs text-muted-foreground">{detail}</p></div><span className="shrink-0 text-right text-xs text-muted-foreground">{time}</span></div>)}
+      {/* Right: Payroll Activity (Cross-Site Audit Log - Gaya A) */}
+      <div className="flex flex-col rounded-xl border bg-card lg:col-span-7">
+        <div className="flex min-h-[48px] flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
+          <div className="flex items-center gap-2">
+            <History className="size-4 text-primary" aria-hidden="true" />
+            <h2 className="text-sm font-semibold">Payroll Activity</h2>
+          </div>
+
+          <div className="inline-flex rounded-lg bg-muted p-0.5 text-[11px]">
+            {(
+              [
+                { key: 'all', label: 'Semua' },
+                { key: 'edit', label: 'Edit & Import' },
+                { key: 'adjustment', label: 'Adjustment' },
+                { key: 'cutoff_lock', label: 'Cut-Off & Lock' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActivityFilter(tab.key)}
+                className={`rounded-md px-2.5 py-1 font-medium transition ${
+                  activityFilter === tab.key
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="max-h-[360px] divide-y overflow-y-auto px-4">
+          {filteredActivities.length === 0 ? (
+            <p className="py-8 text-center text-xs text-muted-foreground">
+              Belum ada aktivitas pada filter ini.
+            </p>
+          ) : (
+            filteredActivities.map((item) => (
+              <div key={item.id} className="flex items-start gap-3 py-2.5">
+                <span
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${activityDotClass[item.category]}`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="truncate text-xs text-muted-foreground">
+                      <span className="font-semibold text-foreground">{item.actorName}</span>
+                      <span> · {item.actionLabel}</span>
+                      <span className="font-medium text-foreground"> — {item.target}</span>
+                    </p>
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {item.timestamp}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex items-center justify-between gap-3 text-xs text-muted-foreground">
+                    <p className="truncate">{item.detail}</p>
+                    <span className="shrink-0 text-[11px]">{item.siteName}</span>
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       </div>
     </section>

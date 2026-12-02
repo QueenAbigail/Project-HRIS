@@ -20,6 +20,8 @@ export interface SalaryBaseResponse {
 
 export interface AllowanceRecord {
   id: string
+  baseSalary: number
+  isCustomBase: boolean
   positionAllowance: number
   effectiveDate: string
 }
@@ -44,6 +46,53 @@ export interface SitePositions {
 export interface PositionSalaryResponse {
   today: string
   sites: SitePositions[]
+  positions: { id: string; name: string }[]
+}
+
+export type EarningCalculationType = 'fixed_monthly' | 'per_attendance_day' | 'per_shift'
+
+export interface EarningVersion {
+  id: string
+  calculationType: EarningCalculationType
+  amount: number
+  isTaxable: boolean
+  effectiveFrom: string
+  effectiveTo: string | null
+  status: 'active' | 'inactive'
+}
+
+export interface EarningGroupRow {
+  key: string
+  representativeId: string
+  companyId: string
+  siteId: string | null
+  siteName: string | null
+  siteCode: string | null
+  positionId: string | null
+  positionName: string | null
+  name: string
+  status: 'active' | 'inactive'
+  current: EarningVersion | null
+  scheduled: EarningVersion | null
+  pendingEffectiveDate: string
+}
+
+export interface CompanyEarningSite {
+  id: string
+  name: string
+  code: string
+}
+
+export interface CompanyEarnings {
+  companyId: string
+  companyName: string
+  sites: CompanyEarningSite[]
+  rows: EarningGroupRow[]
+}
+
+export interface EarningsResponse {
+  today: string
+  companies: CompanyEarnings[]
   positions: { id: string; name: string }[]
 }
 

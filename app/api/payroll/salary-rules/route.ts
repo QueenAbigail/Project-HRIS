@@ -42,6 +42,7 @@ export async function GET() {
 
     const result = sites.map((site) => {
       const wage = summarizeSiteWage(site, today)
+      const siteBaseSalary = wage.current?.minimumWage ?? null
       const counts = employeesBySite.get(site.id) ?? new Map<string, number>()
       const siteRules = rules.filter((r) => r.siteId === site.id)
 
@@ -52,7 +53,12 @@ export async function GET() {
           positionId,
           positionName: nameById.get(positionId)!,
           employeeCount: counts.get(positionId) ?? 0,
-          ...summarizeRules(siteRules.filter((r) => r.positionId === positionId), today),
+          ...summarizeRules(
+            siteRules.filter((r) => r.positionId === positionId),
+            today,
+            siteBaseSalary,
+            wage.scheduled,
+          ),
         }))
         .sort((a, b) => a.positionName.localeCompare(b.positionName))
 
@@ -60,7 +66,7 @@ export async function GET() {
         siteId: site.id,
         siteName: site.name,
         siteCode: site.code,
-        minimumWage: wage.current?.minimumWage ?? null,
+        minimumWage: siteBaseSalary,
         rows: positionRows,
       }
     })
@@ -81,7 +87,7 @@ export async function PUT(req: NextRequest) {
   const parsed = salaryRuleInputSchema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
 
-  const { siteId, positionId, positionAllowance } = parsed.data
+  const { siteId, positionId, positionAllowance, customBaseSalary } = parsed.data
   try {
     const [site, position] = await Promise.all([
       prisma.site.findUnique({ where: { id: siteId }, select: { id: true } }),
@@ -97,7 +103,7 @@ export async function PUT(req: NextRequest) {
     })
     if (!wage) {
       return NextResponse.json(
-        { error: 'Set this site\'s minimum wage in Manage Base Salary first' },
+        { error: 'Set this site\'s base salary in Manage Base Salary first' },
         { status: 400 },
       )
     }
@@ -112,24 +118,31 @@ export async function PUT(req: NextRequest) {
         where: { siteId, effectiveDate: { lte: effectiveDate } },
         orderBy: { effectiveDate: 'desc' },
       })) ?? wage
-    const minimumWage = Number(wageAtStart.minimumWage)
+
+    const isCustomBase =
+      customBaseSalary !== undefined &&
+      customBaseSalary !== null &&
+      customBaseSalary !== Number(wageAtStart.minimumWage)
+
+    const effectiveBase = isCustomBase ? customBaseSalary : Number(wageAtStart.minimumWage)
+    const salaryBaseId = isCustomBase ? null : wageAtStart.id
 
     await prisma.salaryRule.upsert({
       where: { positionId_siteId_effectiveDate: { positionId, siteId, effectiveDate } },
       create: {
         positionId,
         siteId,
-        salaryBaseId: wageAtStart.id,
-        minimumWage,
+        salaryBaseId,
+        minimumWage: effectiveBase,
         positionAllowance,
-        baseSalary: minimumWage + positionAllowance,
+        baseSalary: effectiveBase + positionAllowance,
         effectiveDate,
       },
       update: {
-        salaryBaseId: wageAtStart.id,
-        minimumWage,
+        salaryBaseId,
+        minimumWage: effectiveBase,
         positionAllowance,
-        baseSalary: minimumWage + positionAllowance,
+        baseSalary: effectiveBase + positionAllowance,
       },
     })
     return NextResponse.json({ ok: true })

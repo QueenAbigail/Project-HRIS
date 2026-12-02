@@ -17,65 +17,68 @@ import {
   DrawerHeader,
   DrawerTitle,
 } from '@/components/ui/drawer'
-import { Badge } from '@/components/ui/badge'
 import { PayrollChart } from './payroll-chart'
 
-export function PayrollHeader() {
+export interface DashboardSiteOption {
+  siteId: string
+  siteName: string
+}
+
+interface PayrollHeaderProps {
+  selectedMonth?: string
+  onMonthChange?: (month: string) => void
+  selectedSite?: string
+  onSiteChange?: (siteId: string) => void
+  sites?: DashboardSiteOption[]
+}
+
+export function PayrollHeader({
+  selectedMonth = 'march-2026',
+  onMonthChange,
+  selectedSite = 'all',
+  onSiteChange,
+  sites = [],
+}: PayrollHeaderProps) {
   const [openTrendDrawer, setOpenTrendDrawer] = useState(false)
-  // In production, this would come from your database/backend
-  const lastCalculatedTime = new Date(2026, 2, 17, 0, 0, 0).toLocaleDateString('en-US', { 
-    month: 'short', 
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  })
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Payroll</h1>
-          <p className="text-muted-foreground">
-            Manage salary, overtime, and compensation
-          </p>
-          <p className="text-xs text-muted-foreground mt-1">
-            Last calculated: {lastCalculatedTime} (Auto-calculated daily at midnight)
-          </p>
-        </div>
-      </div>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-          <Select defaultValue="march-2026">
-            <SelectTrigger className="w-full sm:w-48">
-              <SelectValue placeholder="Select month" />
+    <>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h1 className="text-2xl font-bold tracking-tight">Payroll Dashboard</h1>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={selectedMonth} onValueChange={onMonthChange}>
+            <SelectTrigger className="h-9 w-full sm:w-40" aria-label="Pilih periode payroll">
+              <SelectValue placeholder="Pilih periode" />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="march-2026">March 2026</SelectItem>
               <SelectItem value="february-2026">February 2026</SelectItem>
               <SelectItem value="january-2026">January 2026</SelectItem>
-              <SelectItem value="december-2025">December 2025</SelectItem>
             </SelectContent>
           </Select>
-          <Select defaultValue="all">
-            <SelectTrigger className="w-full sm:w-48">
-              <SelectValue placeholder="Department" />
+
+          <Select value={selectedSite} onValueChange={onSiteChange}>
+            <SelectTrigger className="h-9 w-full sm:w-48" aria-label="Filter site">
+              <SelectValue placeholder="All Sites" />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">All Departments</SelectItem>
-              <SelectItem value="field">Field Security</SelectItem>
-              <SelectItem value="surveillance">Surveillance</SelectItem>
-              <SelectItem value="patrol">Patrol</SelectItem>
-              <SelectItem value="admin">Administration</SelectItem>
+              <SelectItem value="all">All Sites</SelectItem>
+              {sites.map((site) => (
+                <SelectItem key={site.siteId} value={site.siteId}>
+                  {site.siteName}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-2">
-          <Button 
+
+          <Button
             variant="outline"
+            size="sm"
             onClick={() => setOpenTrendDrawer(true)}
-            className="w-full sm:w-auto"
+            className="h-9 w-full sm:w-auto"
           >
-            <TrendingUp className="mr-2 size-4" />
+            <TrendingUp className="mr-1.5 size-4" />
             Payroll Trend
           </Button>
         </div>
@@ -94,7 +97,6 @@ export function PayrollHeader() {
           </div>
         </DrawerContent>
       </Drawer>
-
-    </div>
+    </>
   )
 }
