@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
-import { CalendarClock, Edit2, Info, MapPin } from 'lucide-react'
+import { Building2, CalendarClock, Edit2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardTitle } from '@/components/ui/card'
@@ -77,18 +77,9 @@ export function BaseSalaryTab() {
 
       {data?.sites.length === 0 && (
         <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          No sites found. Add a site in Map Site first, then set its minimum wage here.
+          No sites found. Add a site in Map Site first, then set its base salary here.
         </div>
       )}
-
-      <div className="flex gap-3 rounded-lg border bg-muted/40 p-4">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-        <ul className="space-y-1 text-sm text-muted-foreground">
-          <li>All positions at a site use its minimum wage as their base calculation.</li>
-          <li>Position allowances are added to the minimum wage to calculate the final base salary.</li>
-          <li>A new value takes effect on the 1st of next month, so the current cut-off period is not affected.</li>
-        </ul>
-      </div>
 
       <div className="grid gap-3">
         {data?.sites.map((site) => (
@@ -96,7 +87,7 @@ export function BaseSalaryTab() {
             <CardContent className="space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="flex min-w-0 items-center gap-3">
-                  <MapPin className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  <Building2 className="h-5 w-5 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
                     <CardTitle className="text-base">{site.siteName}</CardTitle>
                     <CardDescription>{site.siteCode}</CardDescription>
@@ -105,7 +96,7 @@ export function BaseSalaryTab() {
 
                 <div className="flex items-center gap-4">
                   <div className="text-right">
-                    <Label className="text-xs uppercase tracking-wide text-muted-foreground">Minimum Wage</Label>
+                    <Label className="text-xs uppercase tracking-wide text-muted-foreground">Base Salary</Label>
                     {site.current ? (
                       <>
                         <p className="text-xl font-bold leading-tight">{formatRupiah(site.current.minimumWage)}</p>
@@ -117,7 +108,7 @@ export function BaseSalaryTab() {
                   </div>
                   <Button onClick={() => setEditingSite(site)} variant="outline" size="sm" className="gap-2">
                     <Edit2 className="h-4 w-4" />
-                    Set Minimum Wage
+                    Set Base Salary
                   </Button>
                 </div>
               </div>

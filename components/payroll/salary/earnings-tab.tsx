@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { Building2, CalendarClock, Edit2, Info, Plus, Power, RotateCcw } from 'lucide-react'
+import { Building2, CalendarClock, Edit2, Plus, Power, RotateCcw } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -171,21 +171,6 @@ export function EarningsTab() {
           {actionError}
         </p>
       )}
-
-      <div className="flex gap-3 rounded-lg border bg-muted/40 p-4">
-        <Info className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
-        <ul className="space-y-1 text-sm text-muted-foreground">
-          <li>
-            Configure recurring earning components per client (such as Meal, Transport, or Extra Fooding), optionally narrowed to a specific site or position.
-          </li>
-          <li>
-            Fixed Monthly pays a flat amount per month; Per Attendance Day and Per Shift multiply the rate by recorded attendance or shifts.
-          </li>
-          <li>
-            New rules apply from the 1st of this month. Changes to active rules take effect on the 1st of next month so the current cut-off period is not affected.
-          </li>
-        </ul>
-      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">

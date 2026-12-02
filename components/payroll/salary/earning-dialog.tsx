@@ -76,7 +76,7 @@ export function EarningDialog({
 
   return (
     <Dialog open={state !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[500px]">
+      <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-xl">
         {state && (
           <EarningDialogForm
             key={formKey}
@@ -187,121 +187,150 @@ function EarningDialogForm({
 
   return (
     <>
-      <DialogHeader>
+      <DialogHeader className="shrink-0">
         <DialogTitle>{isEdit ? 'Edit Earning Rule' : 'Add Earning Rule'}</DialogTitle>
         <DialogDescription>
           {isEdit && state.row
-            ? `${state.row.name} — ${selectedCompany?.companyName ?? ''}`
+            ? `${state.row.name} · ${selectedCompany?.companyName ?? ''}`
             : 'Configure a recurring earning component for a client.'}
         </DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="earning-client">Client</Label>
-          <Select value={companyId} onValueChange={handleCompanyChange} disabled={isEdit}>
-            <SelectTrigger id="earning-client">
-              <SelectValue placeholder="Select client" />
-            </SelectTrigger>
-            <SelectContent>
-              {companies.map((company) => (
-                <SelectItem key={company.companyId} value={company.companyId}>
-                  {company.companyName}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-1 pr-1">
+        <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+              Client & Scope
+            </span>
+            <span className="text-xs text-muted-foreground">Optional site & position filter</span>
+          </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="earning-site">Site (Optional)</Label>
-            <Select value={siteId} onValueChange={setSiteId} disabled={isEdit || !selectedCompany}>
-              <SelectTrigger id="earning-site">
-                <SelectValue placeholder="All Sites" />
+          <div className="space-y-1.5">
+            <Label htmlFor="earning-client" className="text-xs">
+              Client
+            </Label>
+            <Select value={companyId} onValueChange={handleCompanyChange} disabled={isEdit}>
+              <SelectTrigger id="earning-client" className="w-full bg-background">
+                <SelectValue placeholder="Select client" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value={ALL_VALUE}>All Sites</SelectItem>
-                {(selectedCompany?.sites ?? []).map((site) => (
-                  <SelectItem key={site.id} value={site.id}>
-                    {site.name} ({site.code})
+                {companies.map((company) => (
+                  <SelectItem key={company.companyId} value={company.companyId}>
+                    {company.companyName}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="earning-position">Position (Optional)</Label>
-            <Select value={positionId} onValueChange={setPositionId} disabled={isEdit}>
-              <SelectTrigger id="earning-position">
-                <SelectValue placeholder="All Positions" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_VALUE}>All Positions</SelectItem>
-                {positions.map((pos) => (
-                  <SelectItem key={pos.id} value={pos.id}>
-                    {pos.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="earning-site" className="text-xs">
+                Site (Optional)
+              </Label>
+              <Select value={siteId} onValueChange={setSiteId} disabled={isEdit || !selectedCompany}>
+                <SelectTrigger id="earning-site" className="w-full bg-background">
+                  <SelectValue placeholder="All Sites" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_VALUE}>All Sites</SelectItem>
+                  {(selectedCompany?.sites ?? []).map((site) => (
+                    <SelectItem key={site.id} value={site.id}>
+                      {site.name} ({site.code})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="earning-position" className="text-xs">
+                Position (Optional)
+              </Label>
+              <Select value={positionId} onValueChange={setPositionId} disabled={isEdit}>
+                <SelectTrigger id="earning-position" className="w-full bg-background">
+                  <SelectValue placeholder="All Positions" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_VALUE}>All Positions</SelectItem>
+                  {positions.map((pos) => (
+                    <SelectItem key={pos.id} value={pos.id}>
+                      {pos.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="earning-name">Earning Name</Label>
-          <Input
-            id="earning-name"
-            placeholder="e.g. Meal, Transport, Extra Fooding"
-            value={name}
-            disabled={isEdit}
-            onChange={(e) => setName(e.target.value)}
-          />
-          {isEdit && (
-            <p className="text-xs text-muted-foreground">
-              Scope and name stay locked so historical versions remain intact. Deactivate this rule if you need a new scope.
-            </p>
-          )}
-        </div>
+        <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+          <span className="block text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Component & Rate
+          </span>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="earning-calculation">Calculation</Label>
-            <Select
-              value={calculationType}
-              onValueChange={(value) => setCalculationType(value as EarningCalculationType)}
-            >
-              <SelectTrigger id="earning-calculation">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {(Object.keys(EARNING_CALCULATION_LABELS) as EarningCalculationType[]).map((type) => (
-                  <SelectItem key={type} value={type}>
-                    {EARNING_CALCULATION_LABELS[type]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="earning-amount">Amount (Rp)</Label>
+          <div className="space-y-1.5">
+            <Label htmlFor="earning-name" className="text-xs">
+              Earning Name
+            </Label>
             <Input
-              id="earning-amount"
-              inputMode="numeric"
-              autoComplete="off"
-              placeholder="e.g. 25000"
-              value={amountInput}
-              onChange={(e) => setAmountInput(e.target.value.replace(/\D/g, ''))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave()
-              }}
+              id="earning-name"
+              className="bg-background"
+              placeholder="e.g. Meal, Transport, Extra Fooding"
+              value={name}
+              disabled={isEdit}
+              onChange={(e) => setName(e.target.value)}
             />
+            {isEdit && (
+              <p className="text-xs text-muted-foreground">
+                Scope and name stay locked so historical versions remain intact. Deactivate this rule if you need a new scope.
+              </p>
+            )}
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="earning-calculation" className="text-xs">
+                Calculation
+              </Label>
+              <Select
+                value={calculationType}
+                onValueChange={(value) => setCalculationType(value as EarningCalculationType)}
+              >
+                <SelectTrigger id="earning-calculation" className="w-full bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(EARNING_CALCULATION_LABELS) as EarningCalculationType[]).map((type) => (
+                    <SelectItem key={type} value={type}>
+                      {EARNING_CALCULATION_LABELS[type]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="earning-amount" className="text-xs">
+                Amount (Rp)
+              </Label>
+              <Input
+                id="earning-amount"
+                inputMode="numeric"
+                autoComplete="off"
+                className="bg-background tabular-nums"
+                placeholder="e.g. 25000"
+                value={amountInput}
+                onChange={(e) => setAmountInput(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave()
+                }}
+              />
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-lg border p-3">
+        <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-4">
           <div className="space-y-0.5 pr-4">
             <Label htmlFor="earning-taxable" className="text-sm font-medium">
               Taxable (PPh 21)
@@ -313,15 +342,20 @@ function EarningDialogForm({
           <Switch id="earning-taxable" checked={isTaxable} onCheckedChange={setIsTaxable} />
         </div>
 
-        <div className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-          {amount !== null && !Number.isNaN(amount) && (
-            <p className="mb-1 font-medium text-foreground">
-              Preview: {formatRupiah(amount)} ({EARNING_CALCULATION_LABELS[calculationType]})
-            </p>
-          )}
-          {hasCurrent
-            ? `This change takes effect on ${formatDate(effectiveDate)}. The current rate stays in use until then.`
-            : `Applies immediately from ${formatDate(effectiveDate)}.`}
+        <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-emerald-800/80">
+              Rate Preview ({EARNING_CALCULATION_LABELS[calculationType]})
+            </span>
+            <span className="text-base font-bold tabular-nums text-emerald-700">
+              {amount !== null && !Number.isNaN(amount) ? formatRupiah(amount) : 'Rp 0'}
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            {hasCurrent
+              ? `This change takes effect on ${formatDate(effectiveDate)}. The current rate stays in use until then.`
+              : `Applies immediately from ${formatDate(effectiveDate)}.`}
+          </p>
         </div>
 
         {error && (
@@ -331,7 +365,7 @@ function EarningDialogForm({
         )}
       </div>
 
-      <DialogFooter>
+      <DialogFooter className="shrink-0 border-t pt-3">
         <Button variant="outline" onClick={onCancel} disabled={saving}>
           Cancel
         </Button>

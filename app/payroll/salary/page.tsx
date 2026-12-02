@@ -18,9 +18,6 @@ export default function ManageSalaryPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold">Manage Salary</h1>
-        <p className="mt-2 text-muted-foreground">
-          Configure base salary by position, site minimum wages, and recurring client earnings.
-        </p>
       </div>
 
       <div className="flex w-fit overflow-hidden rounded-lg border border-border bg-background shadow-sm" role="tablist">
