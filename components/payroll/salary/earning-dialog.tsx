@@ -143,6 +143,7 @@ function EarningDialogForm({
   }
 
   const handleSave = async () => {
+    if (saving) return
     if (!companyId) {
       setError('Select a client')
       return
@@ -158,26 +159,31 @@ function EarningDialogForm({
 
     setSaving(true)
     setError(null)
-    const message =
-      isEdit && state.row
-        ? await onUpdate({
-            groupId: state.row.representativeId,
-            name: name.trim(),
-            calculationType,
-            amount,
-            isTaxable,
-          })
-        : await onCreate({
-            companyId,
-            siteId: siteId === ALL_VALUE ? null : siteId,
-            positionId: positionId === ALL_VALUE ? null : positionId,
-            name: name.trim(),
-            calculationType,
-            amount,
-            isTaxable,
-          })
-    setSaving(false)
-    if (message) setError(message)
+    try {
+      const message =
+        isEdit && state.row
+          ? await onUpdate({
+              groupId: state.row.representativeId,
+              name: name.trim(),
+              calculationType,
+              amount,
+              isTaxable,
+            })
+          : await onCreate({
+              companyId,
+              siteId: siteId === ALL_VALUE ? null : siteId,
+              positionId: positionId === ALL_VALUE ? null : positionId,
+              name: name.trim(),
+              calculationType,
+              amount,
+              isTaxable,
+            })
+      if (message) setError(message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save earning rule')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const editScopeSubtitle = useMemo(() => {

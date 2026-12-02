@@ -81,6 +81,7 @@ function AllowanceDialogForm({
   }
 
   const handleSave = async () => {
+    if (saving) return
     if (baseSalary === null || baseSalary <= 0) {
       setError('Enter a base salary greater than 0')
       return
@@ -91,10 +92,15 @@ function AllowanceDialogForm({
     }
     setSaving(true)
     setError(null)
-    const customBaseSalary = baseSalary === target.siteBaseSalary ? null : baseSalary
-    const message = await onSubmit(target.siteId, target.row.positionId, allowance, customBaseSalary)
-    setSaving(false)
-    if (message) setError(message)
+    try {
+      const customBaseSalary = baseSalary === target.siteBaseSalary ? null : baseSalary
+      const message = await onSubmit(target.siteId, target.row.positionId, allowance, customBaseSalary)
+      if (message) setError(message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save position salary')
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
