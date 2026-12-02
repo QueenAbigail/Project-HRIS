@@ -13,7 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { formatDate, formatRupiah, type SiteWage } from './types'
+import { formatRupiah, type SiteWage } from './types'
 
 interface MinimumWageDialogProps {
   site: SiteWage | null
@@ -53,7 +53,6 @@ function MinimumWageDialogForm({
   const [saving, setSaving] = useState(false)
 
   const amount = Number(value)
-  const isFirstWage = site.current === null
 
   const handleSave = async () => {
     if (!amount || amount <= 0) {
@@ -76,8 +75,8 @@ function MinimumWageDialogForm({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-1 pr-1">
-        <div className="rounded-lg border bg-muted/20 p-4">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-1">
+        <div className="rounded-lg border bg-muted/20 p-3.5">
           <div className="mb-3 flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
               Base Salary
@@ -114,11 +113,6 @@ function MinimumWageDialogForm({
               {amount > 0 ? formatRupiah(amount) : 'Rp 0'}
             </span>
           </div>
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            {isFirstWage
-              ? `No base salary has been set for this site yet, so this one applies immediately (from ${formatDate(site.pendingEffectiveDate)}).`
-              : `Takes effect on ${formatDate(site.pendingEffectiveDate)}. Current base salary remains active until then.`}
-          </p>
         </div>
 
         {error && (

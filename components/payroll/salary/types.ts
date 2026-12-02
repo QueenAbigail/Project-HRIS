@@ -20,6 +20,8 @@ export interface SalaryBaseResponse {
 
 export interface AllowanceRecord {
   id: string
+  baseSalary: number
+  isCustomBase: boolean
   positionAllowance: number
   effectiveDate: string
 }

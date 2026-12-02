@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Loader2, Save } from 'lucide-react'
+import { Loader2, RotateCcw, Save } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,19 +13,24 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { formatDate, formatRupiah, type PositionRow } from './types'
+import { formatRupiah, type PositionRow } from './types'
 
 export interface AllowanceTarget {
   siteId: string
   siteName: string
-  minimumWage: number
+  siteBaseSalary: number
   row: PositionRow
 }
 
 interface AllowanceDialogProps {
   target: AllowanceTarget | null
   onOpenChange: (open: boolean) => void
-  onSubmit: (siteId: string, positionId: string, positionAllowance: number) => Promise<string | null>
+  onSubmit: (
+    siteId: string,
+    positionId: string,
+    positionAllowance: number,
+    customBaseSalary: number | null,
+  ) => Promise<string | null>
 }
 
 export function AllowanceDialog({ target, onOpenChange, onSubmit }: AllowanceDialogProps) {
@@ -57,21 +62,37 @@ function AllowanceDialogForm({
   onSubmit: AllowanceDialogProps['onSubmit']
 }) {
   const preset = target.row.scheduled ?? target.row.current
-  const [value, setValue] = useState(preset ? String(preset.positionAllowance) : '')
+  const [baseValue, setBaseValue] = useState(
+    preset ? String(preset.baseSalary) : String(target.siteBaseSalary),
+  )
+  const [allowanceValue, setAllowanceValue] = useState(
+    preset ? String(preset.positionAllowance) : '',
+  )
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const allowance = value === '' ? null : Number(value)
-  const isFirstAllowance = target.row.current === null
+  const baseSalary = baseValue === '' ? null : Number(baseValue)
+  const allowance = allowanceValue === '' ? null : Number(allowanceValue)
+  const isModifiedFromDefault = baseSalary !== target.siteBaseSalary
+
+  const handleResetDefault = () => {
+    setBaseValue(String(target.siteBaseSalary))
+    setError(null)
+  }
 
   const handleSave = async () => {
+    if (baseSalary === null || baseSalary <= 0) {
+      setError('Enter a base salary greater than 0')
+      return
+    }
     if (allowance === null) {
       setError('Enter a position allowance (use 0 for none)')
       return
     }
     setSaving(true)
     setError(null)
-    const message = await onSubmit(target.siteId, target.row.positionId, allowance)
+    const customBaseSalary = baseSalary === target.siteBaseSalary ? null : baseSalary
+    const message = await onSubmit(target.siteId, target.row.positionId, allowance, customBaseSalary)
     setSaving(false)
     if (message) setError(message)
   }
@@ -79,38 +100,68 @@ function AllowanceDialogForm({
   return (
     <>
       <DialogHeader className="shrink-0">
-        <DialogTitle>Set Position Allowance</DialogTitle>
+        <DialogTitle>Set Position Salary</DialogTitle>
         <DialogDescription>
           {target.row.positionName} · {target.siteName}
         </DialogDescription>
       </DialogHeader>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-1 pr-1">
-        <div className="rounded-lg border bg-muted/20 p-4">
-          <div className="mb-3 flex items-center justify-between">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-1">
+        <div className="rounded-lg border bg-muted/20 p-3.5 space-y-3">
+          <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Position Allowance
+              Salary Components
             </span>
-            <span className="text-xs text-muted-foreground tabular-nums">
-              Base Salary: {formatRupiah(target.minimumWage)}
-            </span>
+            {isModifiedFromDefault && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleResetDefault}
+                className="h-6 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <RotateCcw className="h-3 w-3" />
+                Reset to default
+              </Button>
+            )}
           </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="position-allowance" className="text-xs">
-              Allowance Amount (Rp)
-            </Label>
-            <Input
-              id="position-allowance"
-              inputMode="numeric"
-              autoComplete="off"
-              className="bg-background tabular-nums"
-              placeholder="e.g. 1000000"
-              value={value}
-              onChange={(e) => setValue(e.target.value.replace(/\D/g, ''))}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave()
-              }}
-            />
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="position-base-salary" className="text-xs">
+                Base Salary (Rp)
+              </Label>
+              <Input
+                id="position-base-salary"
+                inputMode="numeric"
+                autoComplete="off"
+                className="bg-background tabular-nums"
+                placeholder="e.g. 5000000"
+                value={baseValue}
+                onChange={(e) => setBaseValue(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave()
+                }}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="position-allowance" className="text-xs">
+                Position Allowance (Rp)
+              </Label>
+              <Input
+                id="position-allowance"
+                inputMode="numeric"
+                autoComplete="off"
+                className="bg-background tabular-nums"
+                placeholder="e.g. 1000000"
+                value={allowanceValue}
+                onChange={(e) => setAllowanceValue(e.target.value.replace(/\D/g, ''))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave()
+                }}
+              />
+            </div>
           </div>
         </div>
 
@@ -120,7 +171,7 @@ function AllowanceDialogForm({
           </p>
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>Base Salary</span>
-            <span className="tabular-nums text-foreground">{formatRupiah(target.minimumWage)}</span>
+            <span className="tabular-nums text-foreground">{formatRupiah(baseSalary ?? 0)}</span>
           </div>
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>Position Allowance</span>
@@ -129,15 +180,9 @@ function AllowanceDialogForm({
           <div className="flex items-center justify-between border-t pt-2">
             <span className="text-xs font-medium text-emerald-800">Total Salary</span>
             <span className="text-base font-bold tabular-nums text-emerald-700">
-              {formatRupiah(target.minimumWage + (allowance ?? 0))}
+              {formatRupiah((baseSalary ?? 0) + (allowance ?? 0))}
             </span>
           </div>
-        </div>
-
-        <div className="rounded-lg bg-muted/50 px-3.5 py-2.5 text-xs text-muted-foreground">
-          {isFirstAllowance
-            ? `No allowance has been set for this position yet, so this one applies immediately (from ${formatDate(target.row.pendingEffectiveDate)}).`
-            : `This change takes effect on ${formatDate(target.row.pendingEffectiveDate)}. The current allowance stays in use until then.`}
         </div>
 
         {error && (

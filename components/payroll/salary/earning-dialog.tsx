@@ -23,7 +23,6 @@ import {
 } from '@/components/ui/dialog'
 import { EARNING_CALCULATION_LABELS } from '@/lib/payroll-earnings'
 import {
-  formatDate,
   formatRupiah,
   type CompanyEarnings,
   type EarningCalculationType,
@@ -65,7 +64,6 @@ export function EarningDialog({
   state,
   companies,
   positions,
-  defaultEffectiveDate,
   onOpenChange,
   onCreate,
   onUpdate,
@@ -83,7 +81,6 @@ export function EarningDialog({
             state={state}
             companies={companies}
             positions={positions}
-            defaultEffectiveDate={defaultEffectiveDate}
             onCancel={() => onOpenChange(false)}
             onCreate={onCreate}
             onUpdate={onUpdate}
@@ -98,7 +95,6 @@ function EarningDialogForm({
   state,
   companies,
   positions,
-  defaultEffectiveDate,
   onCancel,
   onCreate,
   onUpdate,
@@ -106,7 +102,6 @@ function EarningDialogForm({
   state: EarningDialogState
   companies: CompanyEarnings[]
   positions: { id: string; name: string }[]
-  defaultEffectiveDate: string
   onCancel: () => void
   onCreate: EarningDialogProps['onCreate']
   onUpdate: EarningDialogProps['onUpdate']
@@ -138,10 +133,6 @@ function EarningDialogForm({
   )
 
   const amount = amountInput === '' ? null : Number(amountInput)
-  const effectiveDate = isEdit
-    ? state.row?.pendingEffectiveDate ?? defaultEffectiveDate
-    : defaultEffectiveDate
-  const hasCurrent = isEdit ? state.row?.current !== null : false
 
   const handleCompanyChange = (value: string) => {
     setCompanyId(value)
@@ -196,8 +187,8 @@ function EarningDialogForm({
         </DialogDescription>
       </DialogHeader>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto py-1 pr-1">
-        <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-1">
+        <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
               Client & Scope
@@ -264,7 +255,7 @@ function EarningDialogForm({
           </div>
         </div>
 
-        <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+        <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
           <span className="block text-xs font-semibold tracking-wider text-muted-foreground uppercase">
             Component & Rate
           </span>
@@ -330,7 +321,7 @@ function EarningDialogForm({
           </div>
         </div>
 
-        <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-4">
+        <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3.5">
           <div className="space-y-0.5 pr-4">
             <Label htmlFor="earning-taxable" className="text-sm font-medium">
               Taxable (PPh 21)
@@ -342,7 +333,7 @@ function EarningDialogForm({
           <Switch id="earning-taxable" checked={isTaxable} onCheckedChange={setIsTaxable} />
         </div>
 
-        <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3.5 text-sm">
+        <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3 text-sm">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs text-emerald-800/80">
               Rate Preview ({EARNING_CALCULATION_LABELS[calculationType]})
@@ -351,11 +342,6 @@ function EarningDialogForm({
               {amount !== null && !Number.isNaN(amount) ? formatRupiah(amount) : 'Rp 0'}
             </span>
           </div>
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            {hasCurrent
-              ? `This change takes effect on ${formatDate(effectiveDate)}. The current rate stays in use until then.`
-              : `Applies immediately from ${formatDate(effectiveDate)}.`}
-          </p>
         </div>
 
         {error && (

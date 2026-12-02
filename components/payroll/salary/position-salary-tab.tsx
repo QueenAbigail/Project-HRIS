@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
-import { AlertTriangle, Building2, CalendarClock, Edit2, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Building2, Edit2, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -28,7 +28,6 @@ import {
 import { AddPositionPicker } from './add-position-picker'
 import { AllowanceDialog, type AllowanceTarget } from './allowance-dialog'
 import {
-  formatDate,
   formatRupiah,
   type PositionRow,
   type PositionSalaryResponse,
@@ -56,28 +55,22 @@ export function PositionSalaryTab() {
   const [removing, setRemoving] = useState<RemoveTarget | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const handleSubmit = async (siteId: string, positionId: string, positionAllowance: number) => {
+  const handleSubmit = async (
+    siteId: string,
+    positionId: string,
+    positionAllowance: number,
+    customBaseSalary: number | null,
+  ) => {
     const res = await fetch(ENDPOINT, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ siteId, positionId, positionAllowance }),
+      body: JSON.stringify({ siteId, positionId, positionAllowance, customBaseSalary }),
     })
     const body = await res.json().catch(() => ({}))
-    if (!res.ok) return (body.error as string) ?? 'Failed to save position allowance'
+    if (!res.ok) return (body.error as string) ?? 'Failed to save position salary'
     await mutate()
     setEditing(null)
     return null
-  }
-
-  const cancelScheduled = async (id: string) => {
-    setActionError(null)
-    const res = await fetch(`${ENDPOINT}/${id}`, { method: 'DELETE' })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      setActionError(body.error ?? 'Failed to cancel scheduled change')
-      return
-    }
-    await mutate()
   }
 
   const confirmRemove = async () => {
@@ -96,7 +89,7 @@ export function PositionSalaryTab() {
 
   const openEditor = (site: SitePositions, row: PositionRow) => {
     if (site.minimumWage === null) return
-    setEditing({ siteId: site.siteId, siteName: site.siteName, minimumWage: site.minimumWage, row })
+    setEditing({ siteId: site.siteId, siteName: site.siteName, siteBaseSalary: site.minimumWage, row })
   }
 
   const addPosition = (site: SitePositions, position: { id: string; name: string }) =>
@@ -196,43 +189,46 @@ export function PositionSalaryTab() {
                         </TableCell>
                       </TableRow>
                     )}
-                    {site.rows.map((row) => (
-                      <TableRow key={row.positionId}>
-                        <TableCell className="font-medium">{row.positionName}</TableCell>
-                        <TableCell className="w-[72px] px-2 text-center text-sm">{row.employeeCount}</TableCell>
-                        <TableCell className="w-[150px] text-right text-sm">
-                          {site.minimumWage !== null ? formatRupiah(site.minimumWage) : <span className="text-muted-foreground">Not set</span>}
-                        </TableCell>
-                        <TableCell className="w-[150px] text-right text-sm">
-                          {row.current ? formatRupiah(row.current.positionAllowance) : <span className="text-muted-foreground">Not set</span>}
-                        </TableCell>
-                        <TableCell className="w-[150px] text-right font-medium">
-                          {row.current && site.minimumWage !== null
-                            ? formatRupiah(site.minimumWage + row.current.positionAllowance)
-                            : <span className="font-normal text-muted-foreground">-</span>}
-                        </TableCell>
-                        <TableCell className="w-[96px] space-x-1 px-2 text-right">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={noWage}
-                            onClick={() => openEditor(site, row)}
-                            aria-label={`Edit allowance for ${row.positionName}`}
-                          >
-                            <Edit2 className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={!row.current && !row.scheduled}
-                            onClick={() => setRemoving({ siteId: site.siteId, siteName: site.siteName, row })}
-                            aria-label={`Remove allowance for ${row.positionName}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {site.rows.map((row) => {
+                      const effectiveBase = row.current ? row.current.baseSalary : site.minimumWage
+                      return (
+                        <TableRow key={row.positionId}>
+                          <TableCell className="font-medium">{row.positionName}</TableCell>
+                          <TableCell className="w-[72px] px-2 text-center text-sm">{row.employeeCount}</TableCell>
+                          <TableCell className="w-[150px] text-right text-sm">
+                            {effectiveBase !== null ? formatRupiah(effectiveBase) : <span className="text-muted-foreground">Not set</span>}
+                          </TableCell>
+                          <TableCell className="w-[150px] text-right text-sm">
+                            {row.current ? formatRupiah(row.current.positionAllowance) : <span className="text-muted-foreground">Not set</span>}
+                          </TableCell>
+                          <TableCell className="w-[150px] text-right font-medium">
+                            {row.current && effectiveBase !== null
+                              ? formatRupiah(effectiveBase + row.current.positionAllowance)
+                              : <span className="font-normal text-muted-foreground">-</span>}
+                          </TableCell>
+                          <TableCell className="w-[96px] space-x-1 px-2 text-right">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={noWage}
+                              onClick={() => openEditor(site, row)}
+                              aria-label={`Edit salary for ${row.positionName}`}
+                            >
+                              <Edit2 className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={!row.current && !row.scheduled}
+                              onClick={() => setRemoving({ siteId: site.siteId, siteName: site.siteName, row })}
+                              aria-label={`Remove salary for ${row.positionName}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      )
+                    })}
                     <TableRow className="hover:bg-transparent">
                       <TableCell colSpan={6}>
                         <AddPositionPicker
