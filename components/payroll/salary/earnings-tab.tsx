@@ -100,6 +100,7 @@ export function EarningsTab() {
 
   const handleUpdate = async (payload: {
     groupId: string
+    name: string
     calculationType: EarningCalculationType
     amount: number
     isTaxable: boolean
@@ -240,7 +241,7 @@ export function EarningsTab() {
                     variant="outline"
                     size="sm"
                     className="gap-1.5"
-                    onClick={() => setDialogState({ mode: 'create', defaultCompanyId: company.companyId })}
+                    onClick={() => setDialogState({ mode: 'create', defaultCompanyId: company.companyId, lockCompany: true })}
                   >
                     <Plus className="h-3.5 w-3.5" />
                     Add

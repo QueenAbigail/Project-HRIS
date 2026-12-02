@@ -34,6 +34,7 @@ const ALL_VALUE = '__all__'
 export interface EarningDialogState {
   mode: 'create' | 'edit'
   defaultCompanyId?: string
+  lockCompany?: boolean
   row?: EarningGroupRow
 }
 
@@ -54,6 +55,7 @@ interface EarningDialogProps {
   }) => Promise<string | null>
   onUpdate: (payload: {
     groupId: string
+    name: string
     calculationType: EarningCalculationType
     amount: number
     isTaxable: boolean
@@ -69,7 +71,7 @@ export function EarningDialog({
   onUpdate,
 }: EarningDialogProps) {
   const formKey = state
-    ? `${state.mode}:${state.row?.representativeId ?? state.defaultCompanyId ?? 'new'}`
+    ? `${state.mode}:${state.lockCompany ? 'locked' : 'open'}:${state.row?.representativeId ?? state.defaultCompanyId ?? 'new'}`
     : 'closed'
 
   return (
@@ -107,6 +109,7 @@ function EarningDialogForm({
   onUpdate: EarningDialogProps['onUpdate']
 }) {
   const isEdit = state.mode === 'edit' && Boolean(state.row)
+  const hideClientField = isEdit || Boolean(state.lockCompany)
   const preset = isEdit && state.row ? state.row.scheduled ?? state.row.current : null
 
   const [companyId, setCompanyId] = useState(
@@ -144,7 +147,7 @@ function EarningDialogForm({
       setError('Select a client')
       return
     }
-    if (!isEdit && !name.trim()) {
+    if (!name.trim()) {
       setError('Enter an earning name')
       return
     }
@@ -159,6 +162,7 @@ function EarningDialogForm({
       isEdit && state.row
         ? await onUpdate({
             groupId: state.row.representativeId,
+            name: name.trim(),
             calculationType,
             amount,
             isTaxable,
@@ -176,84 +180,99 @@ function EarningDialogForm({
     if (message) setError(message)
   }
 
+  const editScopeSubtitle = useMemo(() => {
+    if (!isEdit || !state.row) return ''
+    const siteLabel = state.row.siteName
+      ? `${state.row.siteName}${state.row.siteCode ? ` (${state.row.siteCode})` : ''}`
+      : 'All Sites'
+    const positionLabel = state.row.positionName ?? 'All Positions'
+    return `${selectedCompany?.companyName ?? ''} · ${siteLabel} · ${positionLabel}`
+  }, [isEdit, selectedCompany, state.row])
+
   return (
     <>
       <DialogHeader className="shrink-0">
         <DialogTitle>{isEdit ? 'Edit Earning Rule' : 'Add Earning Rule'}</DialogTitle>
         <DialogDescription>
           {isEdit && state.row
-            ? `${state.row.name} · ${selectedCompany?.companyName ?? ''}`
-            : 'Configure a recurring earning component for a client.'}
+            ? editScopeSubtitle
+            : hideClientField
+              ? selectedCompany?.companyName ?? 'Selected Client'
+              : 'Configure a recurring earning component for a client.'}
         </DialogDescription>
       </DialogHeader>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-1">
-        <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-              Client & Scope
-            </span>
-            <span className="text-xs text-muted-foreground">Optional site & position filter</span>
-          </div>
-
-          <div className="space-y-1.5">
-            <Label htmlFor="earning-client" className="text-xs">
-              Client
-            </Label>
-            <Select value={companyId} onValueChange={handleCompanyChange} disabled={isEdit}>
-              <SelectTrigger id="earning-client" className="w-full bg-background">
-                <SelectValue placeholder="Select client" />
-              </SelectTrigger>
-              <SelectContent>
-                {companies.map((company) => (
-                  <SelectItem key={company.companyId} value={company.companyId}>
-                    {company.companyName}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="earning-site" className="text-xs">
-                Site (Optional)
-              </Label>
-              <Select value={siteId} onValueChange={setSiteId} disabled={isEdit || !selectedCompany}>
-                <SelectTrigger id="earning-site" className="w-full bg-background">
-                  <SelectValue placeholder="All Sites" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL_VALUE}>All Sites</SelectItem>
-                  {(selectedCompany?.sites ?? []).map((site) => (
-                    <SelectItem key={site.id} value={site.id}>
-                      {site.name} ({site.code})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+        {!isEdit && (
+          <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+                {hideClientField ? 'Scope' : 'Client & Scope'}
+              </span>
+              <span className="text-xs text-muted-foreground">Optional site & position filter</span>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="earning-position" className="text-xs">
-                Position (Optional)
-              </Label>
-              <Select value={positionId} onValueChange={setPositionId} disabled={isEdit}>
-                <SelectTrigger id="earning-position" className="w-full bg-background">
-                  <SelectValue placeholder="All Positions" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL_VALUE}>All Positions</SelectItem>
-                  {positions.map((pos) => (
-                    <SelectItem key={pos.id} value={pos.id}>
-                      {pos.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            {!hideClientField && (
+              <div className="space-y-1.5">
+                <Label htmlFor="earning-client" className="text-xs">
+                  Client
+                </Label>
+                <Select value={companyId} onValueChange={handleCompanyChange}>
+                  <SelectTrigger id="earning-client" className="w-full bg-background">
+                    <SelectValue placeholder="Select client" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {companies.map((company) => (
+                      <SelectItem key={company.companyId} value={company.companyId}>
+                        {company.companyName}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="earning-site" className="text-xs">
+                  Site (Optional)
+                </Label>
+                <Select value={siteId} onValueChange={setSiteId} disabled={!selectedCompany}>
+                  <SelectTrigger id="earning-site" className="w-full bg-background">
+                    <SelectValue placeholder="All Sites" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_VALUE}>All Sites</SelectItem>
+                    {(selectedCompany?.sites ?? []).map((site) => (
+                      <SelectItem key={site.id} value={site.id}>
+                        {site.name} ({site.code})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="earning-position" className="text-xs">
+                  Position (Optional)
+                </Label>
+                <Select value={positionId} onValueChange={setPositionId}>
+                  <SelectTrigger id="earning-position" className="w-full bg-background">
+                    <SelectValue placeholder="All Positions" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={ALL_VALUE}>All Positions</SelectItem>
+                    {positions.map((pos) => (
+                      <SelectItem key={pos.id} value={pos.id}>
+                        {pos.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
           <span className="block text-xs font-semibold tracking-wider text-muted-foreground uppercase">
@@ -269,14 +288,8 @@ function EarningDialogForm({
               className="bg-background"
               placeholder="e.g. Meal, Transport, Extra Fooding"
               value={name}
-              disabled={isEdit}
               onChange={(e) => setName(e.target.value)}
             />
-            {isEdit && (
-              <p className="text-xs text-muted-foreground">
-                Scope and name stay locked so historical versions remain intact. Deactivate this rule if you need a new scope.
-              </p>
-            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

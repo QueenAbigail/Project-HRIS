@@ -167,6 +167,7 @@ export async function PUT(req: NextRequest) {
   }
 
   const { groupId, calculationType, amount, isTaxable } = parsed.data
+  const name = parsed.data.name.trim()
 
   try {
     const today = todayInJakarta()
@@ -177,19 +178,37 @@ export async function PUT(req: NextRequest) {
         const anchor = await tx.payrollEarning.findUnique({ where: { id: groupId } })
         if (!anchor) return { status: 'not_found' as const }
 
-        const targetKey = buildEarningGroupKey(anchor.companyId, anchor.siteId, anchor.positionId, anchor.name)
-        const siblings = (
-          await tx.payrollEarning.findMany({
-            where: {
-              companyId: anchor.companyId,
-              siteId: anchor.siteId,
-              positionId: anchor.positionId,
-            },
-          })
-        ).filter((row) => buildEarningGroupKey(row.companyId, row.siteId, row.positionId, row.name) === targetKey)
+        const oldKey = buildEarningGroupKey(anchor.companyId, anchor.siteId, anchor.positionId, anchor.name)
+        const newKey = buildEarningGroupKey(anchor.companyId, anchor.siteId, anchor.positionId, name)
+
+        const scopeRows = await tx.payrollEarning.findMany({
+          where: {
+            companyId: anchor.companyId,
+            siteId: anchor.siteId,
+            positionId: anchor.positionId,
+          },
+        })
+
+        const siblings = scopeRows.filter(
+          (row) => buildEarningGroupKey(row.companyId, row.siteId, row.positionId, row.name) === oldKey,
+        )
 
         if (anchor.status === 'inactive' || siblings.some((row) => row.status === 'inactive')) {
           return { status: 'inactive' as const }
+        }
+
+        if (newKey !== oldKey) {
+          const conflict = scopeRows.some(
+            (row) => buildEarningGroupKey(row.companyId, row.siteId, row.positionId, row.name) === newKey,
+          )
+          if (conflict) return { status: 'duplicate' as const }
+        }
+
+        if (name !== anchor.name) {
+          await tx.payrollEarning.updateMany({
+            where: { id: { in: siblings.map((s) => s.id) } },
+            data: { name },
+          })
         }
 
         const hasCurrent = siblings.some((row) => row.effectiveFrom.getTime() <= todayDate.getTime())
@@ -200,6 +219,7 @@ export async function PUT(req: NextRequest) {
           await tx.payrollEarning.update({
             where: { id: existingAtDate.id },
             data: {
+              name,
               calculationType,
               amount,
               isTaxable,
@@ -213,7 +233,7 @@ export async function PUT(req: NextRequest) {
               companyId: anchor.companyId,
               siteId: anchor.siteId,
               positionId: anchor.positionId,
-              name: anchor.name,
+              name,
               calculationType,
               amount,
               isTaxable,
@@ -230,6 +250,12 @@ export async function PUT(req: NextRequest) {
 
     if (result.status === 'not_found') {
       return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
+    }
+    if (result.status === 'duplicate') {
+      return NextResponse.json(
+        { error: 'An earning rule with this name and scope already exists.' },
+        { status: 409 },
+      )
     }
     if (result.status === 'inactive') {
       return NextResponse.json(

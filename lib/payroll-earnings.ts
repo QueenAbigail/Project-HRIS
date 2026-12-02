@@ -37,6 +37,11 @@ export const payrollEarningCreateSchema = z.object({
 
 export const payrollEarningUpdateSchema = z.object({
   groupId: z.string().min(1, 'Earning rule is required'),
+  name: z
+    .string()
+    .trim()
+    .min(1, 'Earning name is required')
+    .max(80, 'Earning name is too long'),
   calculationType: z.enum(EARNING_CALCULATION_TYPES),
   amount: z
     .number()
