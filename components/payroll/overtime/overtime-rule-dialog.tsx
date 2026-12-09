@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Save } from 'lucide-react'
+import { Lock, Save } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -53,6 +53,9 @@ function OvertimeRuleForm({
     setForm((current) => ({ ...current, [key]: value }))
   }
 
+  const typeLabel =
+    overtimeTypeGroups.find((group) => group.id === form.type)?.name ?? form.type
+
   const parsedHour = Number(form.hour)
   const parsedMult = Number(form.multiplier)
   const hasPreview =
@@ -84,26 +87,19 @@ function OvertimeRuleForm({
           <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
             Rule Identity
           </span>
-          <span className="text-xs text-muted-foreground">Overtime category & availability</span>
+          <span className="text-xs text-muted-foreground">Locked to selected overtime category</span>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
           <div className="space-y-1.5 sm:col-span-8">
-            <Label htmlFor="overtime-type" className="text-xs">
-              Overtime Type
-            </Label>
-            <Select value={form.type} onValueChange={(v) => update('type', v as OvertimeType)}>
-              <SelectTrigger id="overtime-type" className="w-full bg-background">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {overtimeTypeGroups.map((group) => (
-                  <SelectItem key={group.id} value={group.id}>
-                    {group.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <Label className="text-xs">Overtime Type</Label>
+            <div
+              aria-label={`Overtime Type: ${typeLabel} (Locked)`}
+              className="flex h-9 items-center justify-between rounded-md border bg-muted px-3 text-sm font-medium text-foreground"
+            >
+              <span>{typeLabel}</span>
+              <Lock className="h-3.5 w-3.5 text-muted-foreground" />
+            </div>
           </div>
 
           <div className="space-y-1.5 sm:col-span-4">

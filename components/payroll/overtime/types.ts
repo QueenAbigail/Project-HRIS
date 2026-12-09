@@ -21,6 +21,18 @@ export interface OvertimeRuleFormValues {
   status: 'active' | 'inactive'
 }
 
+export interface NationalHoliday {
+  id: string
+  date: string
+  name: string
+  year: number
+  isActive: boolean
+}
+
+export interface NationalHolidaysResponse {
+  holidays: NationalHoliday[]
+}
+
 export const overtimeTypeGroups: { id: OvertimeType; name: string; description?: string }[] = [
   {
     id: 'overtime_weekly',

@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
-import { Plus } from 'lucide-react'
+import { CalendarDays } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -15,10 +15,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { NationalHolidaysDialog } from '@/components/payroll/overtime/national-holidays-dialog'
 import { OvertimeRuleDialog } from '@/components/payroll/overtime/overtime-rule-dialog'
 import { OvertimeRuleGroup } from '@/components/payroll/overtime/overtime-rule-group'
 import {
   overtimeTypeGroups,
+  type NationalHolidaysResponse,
   type OvertimeRule,
   type OvertimeRuleFormValues,
   type OvertimeRulesResponse,
@@ -27,18 +29,25 @@ import {
 import { ordinalHour } from '@/lib/overtime-rules'
 
 const ENDPOINT = '/api/payroll/overtime-rules'
+const HOLIDAYS_ENDPOINT = '/api/payroll/holidays'
 
-async function fetcher(url: string): Promise<OvertimeRulesResponse> {
+async function fetcher<T>(url: string): Promise<T> {
   const res = await fetch(url)
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error ?? 'Failed to load overtime rules')
-  return body
+  if (!res.ok) throw new Error(body.error ?? 'Failed to load data')
+  return body as T
 }
 
 export default function ManageOvertimePage() {
-  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
+  const { data, error, isLoading, mutate } = useSWR<OvertimeRulesResponse>(ENDPOINT, fetcher)
+  const {
+    data: holidaysData,
+    mutate: mutateHolidays,
+  } = useSWR<NationalHolidaysResponse>(HOLIDAYS_ENDPOINT, fetcher)
+
   const [defaultType, setDefaultType] = useState<OvertimeType>('overtime_weekly')
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [holidaysOpen, setHolidaysOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<OvertimeRule | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<OvertimeRule | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -89,20 +98,25 @@ export default function ManageOvertimePage() {
   }
 
   const rules = data?.rules ?? []
+  const holidays = holidaysData?.holidays ?? []
+  const currentYear = new Date().getFullYear()
+  const activeCurrentYearHolidays = holidays.filter(
+    (h) => h.year === currentYear && h.isActive,
+  ).length
   const deleteGroup = overtimeTypeGroups.find((group) => group.id === deleteTarget?.type)
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Manage Overtime</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Master overtime multiplier tiers across Fixed OT, Replacement (BKO), and National Holidays.
-          </p>
-        </div>
-        <Button onClick={() => openCreate('overtime_weekly')} disabled={!data} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Add Multiplier Rule
+        <h1 className="text-3xl font-bold tracking-tight">Manage Overtime</h1>
+        <Button onClick={() => setHolidaysOpen(true)} className="gap-2">
+          <CalendarDays className="h-4 w-4" />
+          National Holidays
+          {holidaysData && (
+            <span className="rounded bg-primary-foreground/20 px-1.5 py-0.5 text-xs tabular-nums">
+              {activeCurrentYearHolidays}
+            </span>
+          )}
         </Button>
       </div>
 
@@ -146,6 +160,13 @@ export default function ManageOvertimePage() {
         defaultType={defaultType}
         onOpenChange={setDialogOpen}
         onSubmit={handleSubmit}
+      />
+
+      <NationalHolidaysDialog
+        open={holidaysOpen}
+        holidays={holidays}
+        onOpenChange={setHolidaysOpen}
+        onMutate={mutateHolidays}
       />
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
