@@ -1,8 +1,9 @@
 'use client'
 
 import { useState } from 'react'
+import { Save } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -73,113 +74,153 @@ function DeductionRuleForm({
   }
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <div className="space-y-2">
-        <Label htmlFor="deduction-name">Deduction Name</Label>
-        <Input
-          id="deduction-name"
-          required
-          value={form.name}
-          onChange={(e) => update('name', e.target.value)}
-          placeholder="e.g., BPJS Kesehatan"
-        />
-      </div>
+    <form onSubmit={submit} className="space-y-4 pt-1">
+      <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Rule Identity
+          </span>
+          <span className="text-xs text-muted-foreground">Name, category & availability</span>
+        </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="deduction-category">Category</Label>
-        <Select value={form.type} onValueChange={(v) => update('type', v as DeductionType)}>
-          <SelectTrigger id="deduction-category">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {deductionTypeGroups.map((group) => (
-              <SelectItem key={group.id} value={group.id}>
-                {group.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="space-y-1.5 sm:col-span-6">
+            <Label htmlFor="deduction-name" className="text-xs">
+              Deduction Name
+            </Label>
+            <Input
+              id="deduction-name"
+              required
+              value={form.name}
+              onChange={(e) => update('name', e.target.value)}
+              placeholder="e.g., BPJS Kesehatan"
+              className="bg-background"
+            />
+          </div>
 
-      <div className="space-y-2">
-        <Label>Calculation Method</Label>
-        <div
-          className="grid grid-cols-2 rounded-lg border bg-muted p-0.5"
-          role="group"
-          aria-label="Calculation method"
-        >
-          <button
-            type="button"
-            onClick={() => update('deductionType', 'percentage')}
-            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              form.deductionType === 'percentage'
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Percentage (%)
-          </button>
-          <button
-            type="button"
-            onClick={() => update('deductionType', 'fixed_amount')}
-            className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-              form.deductionType === 'fixed_amount'
-                ? 'bg-background text-foreground shadow-sm'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-          >
-            Fixed Amount (Rp)
-          </button>
+          <div className="space-y-1.5 sm:col-span-3">
+            <Label htmlFor="deduction-category" className="text-xs">
+              Category
+            </Label>
+            <Select value={form.type} onValueChange={(v) => update('type', v as DeductionType)}>
+              <SelectTrigger id="deduction-category" className="w-full bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {deductionTypeGroups.map((group) => (
+                  <SelectItem key={group.id} value={group.id}>
+                    {group.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5 sm:col-span-3">
+            <Label htmlFor="deduction-status" className="text-xs">
+              Status
+            </Label>
+            <Select
+              value={form.status}
+              onValueChange={(v) => update('status', v as DeductionRuleFormValues['status'])}
+            >
+              <SelectTrigger id="deduction-status" className="w-full bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="active">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-emerald-500" />
+                    Active
+                  </span>
+                </SelectItem>
+                <SelectItem value="inactive">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-muted-foreground/40" />
+                    Inactive
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="deduction-value">Value</Label>
-        <div className="flex items-center overflow-hidden rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
-          {form.deductionType === 'fixed_amount' && (
-            <span className="flex h-9 items-center border-r bg-muted px-3 text-xs font-semibold text-muted-foreground">
-              Rp
-            </span>
-          )}
-          <Input
-            id="deduction-value"
-            type="number"
-            min="0"
-            max={form.deductionType === 'percentage' ? '100' : undefined}
-            step={form.deductionType === 'percentage' ? '0.01' : '1'}
-            required
-            value={form.value}
-            onChange={(e) => update('value', e.target.value)}
-            placeholder={form.deductionType === 'percentage' ? 'e.g., 1' : 'e.g., 100000'}
-            className="border-0 tabular-nums shadow-none focus-visible:ring-0"
-          />
-          {form.deductionType === 'percentage' && (
-            <span className="flex h-9 items-center border-l bg-muted px-3 text-xs font-semibold text-muted-foreground">
-              %
+      <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Calculation & Value
+          </span>
+          {hasValidPreview && (
+            <span className="text-xs font-medium text-muted-foreground tabular-nums">
+              Preview: {formattedPreview}
             </span>
           )}
         </div>
-        {hasValidPreview && (
-          <p className="text-xs text-muted-foreground tabular-nums">
-            Preview: {formattedPreview}
-          </p>
-        )}
-      </div>
 
-      <div className="space-y-2">
-        <Label htmlFor="deduction-status">Status</Label>
-        <Select
-          value={form.status}
-          onValueChange={(v) => update('status', v as DeductionRuleFormValues['status'])}
-        >
-          <SelectTrigger id="deduction-status">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="active">Active</SelectItem>
-            <SelectItem value="inactive">Inactive</SelectItem>
-          </SelectContent>
-        </Select>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label className="text-xs">Calculation Method</Label>
+            <div
+              className="grid h-9 grid-cols-2 rounded-md border bg-muted p-0.5"
+              role="group"
+              aria-label="Calculation method"
+            >
+              <button
+                type="button"
+                onClick={() => update('deductionType', 'percentage')}
+                className={`rounded-sm px-2.5 text-xs font-medium transition-colors ${
+                  form.deductionType === 'percentage'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Percentage (%)
+              </button>
+              <button
+                type="button"
+                onClick={() => update('deductionType', 'fixed_amount')}
+                className={`rounded-sm px-2.5 text-xs font-medium transition-colors ${
+                  form.deductionType === 'fixed_amount'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Fixed Amount (Rp)
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="deduction-value" className="text-xs">
+              Value
+            </Label>
+            <div className="flex h-9 items-center overflow-hidden rounded-md border border-input bg-background focus-within:ring-2 focus-within:ring-ring">
+              {form.deductionType === 'fixed_amount' && (
+                <span className="flex h-full items-center border-r bg-muted px-3 text-xs font-semibold text-muted-foreground">
+                  Rp
+                </span>
+              )}
+              <Input
+                id="deduction-value"
+                type="number"
+                min="0"
+                max={form.deductionType === 'percentage' ? '100' : undefined}
+                step={form.deductionType === 'percentage' ? '0.01' : '1'}
+                required
+                value={form.value}
+                onChange={(e) => update('value', e.target.value)}
+                placeholder={form.deductionType === 'percentage' ? 'e.g., 1' : 'e.g., 100000'}
+                className="h-full border-0 bg-transparent tabular-nums shadow-none focus-visible:ring-0"
+              />
+              {form.deductionType === 'percentage' && (
+                <span className="flex h-full items-center border-l bg-muted px-3 text-xs font-semibold text-muted-foreground">
+                  %
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
       </div>
 
       {error && (
@@ -192,7 +233,8 @@ function DeductionRuleForm({
         <Button type="button" variant="outline" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" disabled={saving}>
+        <Button type="submit" disabled={saving} className="gap-2">
+          <Save className="h-4 w-4" />
           {saving ? 'Saving...' : 'Save Rule'}
         </Button>
       </div>
@@ -217,12 +259,9 @@ export function DeductionRuleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent aria-describedby={undefined} className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{rule ? 'Edit Deduction Rule' : 'Add Deduction Rule'}</DialogTitle>
-          <DialogDescription>
-            Configure a master deduction rule. Site assignments are managed in Payroll Management.
-          </DialogDescription>
         </DialogHeader>
 
         {open && (
