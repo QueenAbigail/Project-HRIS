@@ -99,10 +99,6 @@ export default function ManageOvertimePage() {
 
   const rules = data?.rules ?? []
   const holidays = holidaysData?.holidays ?? []
-  const currentYear = new Date().getFullYear()
-  const activeCurrentYearHolidays = holidays.filter(
-    (h) => h.year === currentYear && h.isActive,
-  ).length
   const deleteGroup = overtimeTypeGroups.find((group) => group.id === deleteTarget?.type)
 
   return (
@@ -112,11 +108,6 @@ export default function ManageOvertimePage() {
         <Button onClick={() => setHolidaysOpen(true)} className="gap-2">
           <CalendarDays className="h-4 w-4" />
           National Holidays
-          {holidaysData && (
-            <span className="rounded bg-primary-foreground/20 px-1.5 py-0.5 text-xs tabular-nums">
-              {activeCurrentYearHolidays}
-            </span>
-          )}
         </Button>
       </div>
 
