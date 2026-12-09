@@ -57,12 +57,12 @@ export const payrollEarningStatusSchema = z.object({
 })
 
 export function buildEarningGroupKey(
-  companyId: string,
+  companyId: string | null,
   siteId: string | null,
   positionId: string | null,
   name: string,
 ) {
-  return [companyId, siteId ?? '*', positionId ?? '*', name.trim().toLowerCase()].join('::')
+  return [companyId ?? '*', siteId ?? '*', positionId ?? '*', name.trim().toLowerCase()].join('::')
 }
 
 export type EarningWithRelations = PayrollEarning & {

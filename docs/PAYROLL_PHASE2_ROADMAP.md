@@ -1,6 +1,6 @@
 # Payroll Phase 2 — Roadmap & Rancangan Implementasi
 
-Status: **Menunggu konfirmasi eksekusi Langkah 1** (nama tabel & aturan bisnis sudah disepakati).
+Status: **Langkah 1 Selesai** (Migrasi Supabase & Prisma Client synced, siap diskusi/lanjut Langkah 2).
 
 ---
 

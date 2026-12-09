@@ -50,6 +50,7 @@ export async function GET() {
 
     const byCompany = new Map<string, typeof earnings>()
     for (const row of earnings) {
+      if (!row.companyId) continue
       const list = byCompany.get(row.companyId) ?? []
       list.push(row)
       byCompany.set(row.companyId, list)
