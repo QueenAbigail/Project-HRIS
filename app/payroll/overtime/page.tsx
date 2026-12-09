@@ -2,6 +2,8 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
+import { Plus } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   AlertDialog,
@@ -35,20 +37,20 @@ async function fetcher(url: string): Promise<OvertimeRulesResponse> {
 
 export default function ManageOvertimePage() {
   const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
-  const [dialogType, setDialogType] = useState<OvertimeType>('overtime_weekly')
+  const [defaultType, setDefaultType] = useState<OvertimeType>('overtime_weekly')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<OvertimeRule | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<OvertimeRule | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const openCreate = (type: OvertimeType) => {
-    setDialogType(type)
+  const openCreate = (type: OvertimeType = 'overtime_weekly') => {
+    setDefaultType(type)
     setEditingRule(null)
     setDialogOpen(true)
   }
 
   const openEdit = (rule: OvertimeRule) => {
-    setDialogType(rule.type)
+    setDefaultType(rule.type)
     setEditingRule(rule)
     setDialogOpen(true)
   }
@@ -58,11 +60,11 @@ export default function ManageOvertimePage() {
       method: editingRule ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        type: dialogType,
+        type: values.type,
         hour: Number(values.hour),
         multiplier: Number(values.multiplier),
         description: values.description,
-        status: editingRule?.status ?? 'active',
+        status: values.status,
       }),
     })
     const body = await res.json().catch(() => ({}))
@@ -87,13 +89,21 @@ export default function ManageOvertimePage() {
   }
 
   const rules = data?.rules ?? []
-  const dialogGroup = overtimeTypeGroups.find((group) => group.id === dialogType)
   const deleteGroup = overtimeTypeGroups.find((group) => group.id === deleteTarget?.type)
 
   return (
-    <div className="space-y-6 p-6">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Manage Overtime</h1>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Manage Overtime</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Master overtime multiplier tiers across Fixed OT, Replacement (BKO), and National Holidays.
+          </p>
+        </div>
+        <Button onClick={() => openCreate('overtime_weekly')} disabled={!data} className="gap-2">
+          <Plus className="h-4 w-4" />
+          Add Multiplier Rule
+        </Button>
       </div>
 
       {actionError && (
@@ -122,7 +132,7 @@ export default function ManageOvertimePage() {
               key={group.id}
               group={group}
               rules={rules.filter((rule) => rule.type === group.id)}
-              onAdd={() => openCreate(group.id)}
+              onAdd={openCreate}
               onEdit={openEdit}
               onDelete={setDeleteTarget}
             />
@@ -132,8 +142,8 @@ export default function ManageOvertimePage() {
 
       <OvertimeRuleDialog
         open={dialogOpen}
-        typeName={dialogGroup?.name ?? ''}
         rule={editingRule}
+        defaultType={defaultType}
         onOpenChange={setDialogOpen}
         onSubmit={handleSubmit}
       />
@@ -143,12 +153,16 @@ export default function ManageOvertimePage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Multiplier Rule</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteTarget && `${deleteGroup?.name} - ${ordinalHour(deleteTarget.hour)} hour (${deleteTarget.multiplier}x) will be removed. If it has already been used in recorded overtime hours, it is deactivated instead so payroll history is kept.`}
+              {deleteTarget &&
+                `${deleteGroup?.name} - ${ordinalHour(deleteTarget.hour)} hour (${deleteTarget.multiplier}x) will be removed. If it has already been used in recorded overtime hours, it is deactivated instead so payroll history is kept.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+            <AlertDialogAction
+              onClick={handleDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

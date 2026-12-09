@@ -14,9 +14,11 @@ export interface OvertimeRulesResponse {
 }
 
 export interface OvertimeRuleFormValues {
+  type: OvertimeType
   hour: string
   multiplier: string
   description: string
+  status: 'active' | 'inactive'
 }
 
 export const overtimeTypeGroups: { id: OvertimeType; name: string; description?: string }[] = [
