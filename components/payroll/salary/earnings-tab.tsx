@@ -2,8 +2,6 @@
 
 import { useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { Plus } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   AlertDialog,
@@ -44,13 +42,18 @@ function toPayload(values: MasterEarningFormValues) {
   }
 }
 
-export function EarningsTab() {
+export function EarningsTab({
+  externalCreateOpen = false,
+  onExternalCreateOpenChange,
+}: {
+  externalCreateOpen?: boolean
+  onExternalCreateOpenChange?: (open: boolean) => void
+}) {
   const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [defaultCalculationType, setDefaultCalculationType] =
     useState<EarningCalculationType>('fixed_monthly')
   const [editingRule, setEditingRule] = useState<MasterEarningRule | null>(null)
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
   const [deactivateTarget, setDeactivateTarget] = useState<MasterEarningRule | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
@@ -61,14 +64,24 @@ export function EarningsTab() {
   }
 
   const openEdit = (rule: MasterEarningRule) => {
+    onExternalCreateOpenChange?.(false)
     setEditingRule(rule)
     setDefaultCalculationType(rule.calculationType)
     setDialogOpen(true)
   }
 
+  const handleDialogOpenChange = (open: boolean) => {
+    setDialogOpen(open)
+    if (!open) {
+      setEditingRule(null)
+      onExternalCreateOpenChange?.(false)
+    }
+  }
+
   const handleSubmit = async (values: MasterEarningFormValues) => {
-    const res = await fetch(editingRule ? `${ENDPOINT}/${editingRule.id}` : ENDPOINT, {
-      method: editingRule ? 'PATCH' : 'POST',
+    const activeRule = externalCreateOpen ? null : editingRule
+    const res = await fetch(activeRule ? `${ENDPOINT}/${activeRule.id}` : ENDPOINT, {
+      method: activeRule ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(toPayload(values)),
     })
@@ -76,7 +89,7 @@ export function EarningsTab() {
     if (!res.ok) return (body.error as string) ?? 'Failed to save earning rule'
 
     await mutate()
-    setDialogOpen(false)
+    handleDialogOpenChange(false)
     return null
   }
 
@@ -94,64 +107,26 @@ export function EarningsTab() {
   }
 
   const allRules = useMemo(() => data?.rules ?? [], [data])
-  const activeCount = useMemo(
-    () => allRules.filter((rule) => rule.status === 'active').length,
-    [allRules],
-  )
-  const inactiveCount = allRules.length - activeCount
-
-  const visibleRules = useMemo(() => {
-    if (statusFilter === 'all') return allRules
-    return allRules.filter((rule) => rule.status === statusFilter)
-  }, [allRules, statusFilter])
 
   const groupsWithRules = useMemo(
     () =>
       earningCalculationGroups
         .map((group) => ({
           group,
-          rules: visibleRules.filter((rule) => rule.calculationType === group.id),
+          rules: allRules.filter((rule) => rule.calculationType === group.id),
         }))
         .filter(({ rules }) => rules.length > 0),
-    [visibleRules],
+    [allRules],
   )
+
+  const effectiveDialogOpen = dialogOpen || externalCreateOpen
+  const effectiveEditingRule = externalCreateOpen ? null : editingRule
+  const effectiveDefaultCalculationType = externalCreateOpen
+    ? 'fixed_monthly'
+    : defaultCalculationType
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          className="inline-flex rounded-lg bg-muted p-0.5"
-          role="group"
-          aria-label="Filter earning rules by status"
-        >
-          {(
-            [
-              { id: 'all', label: `All (${allRules.length})` },
-              { id: 'active', label: `Active (${activeCount})` },
-              { id: 'inactive', label: `Inactive (${inactiveCount})` },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setStatusFilter(item.id)}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
-                statusFilter === item.id
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-
-        <Button onClick={() => openCreate('fixed_monthly')} disabled={!data} className="gap-2">
-          <Plus className="h-4 w-4" />
-          Add Earning Rule
-        </Button>
-      </div>
-
       {actionError && (
         <p role="alert" className="text-sm text-destructive">
           {actionError}
@@ -180,12 +155,6 @@ export function EarningsTab() {
         </div>
       )}
 
-      {data && allRules.length > 0 && groupsWithRules.length === 0 && (
-        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
-          No {statusFilter} earning rules found.
-        </div>
-      )}
-
       <div className="space-y-6">
         {groupsWithRules.map(({ group, rules }) => (
           <EarningRuleGroup
@@ -200,10 +169,10 @@ export function EarningsTab() {
       </div>
 
       <EarningDialog
-        open={dialogOpen}
-        rule={editingRule}
-        defaultCalculationType={defaultCalculationType}
-        onOpenChange={setDialogOpen}
+        open={effectiveDialogOpen}
+        rule={effectiveEditingRule}
+        defaultCalculationType={effectiveDefaultCalculationType}
+        onOpenChange={handleDialogOpenChange}
         onSubmit={handleSubmit}
       />
 
