@@ -4,7 +4,9 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import { todayInJakarta, toDbDate } from '@/lib/salary-base'
-import { buildEarningGroupKey, payrollEarningStatusSchema } from '@/lib/payroll-earnings'
+import { payrollEarningInputSchema, serializeMasterEarning } from '@/lib/payroll-earnings'
+
+type RouteContext = { params: Promise<{ id: string }> }
 
 async function access() {
   const user = await getCurrentUser()
@@ -12,52 +14,86 @@ async function access() {
   return canManagePayroll(user.role) ? null : NextResponse.json({ error: 'Forbidden' }, { status: 403 })
 }
 
-export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+export async function PATCH(req: NextRequest, { params }: RouteContext) {
   const denied = await access()
   if (denied) return denied
 
-  const parsed = payrollEarningStatusSchema.safeParse(await req.json().catch(() => null))
+  const parsed = payrollEarningInputSchema.safeParse(await req.json().catch(() => null))
   if (!parsed.success) {
-    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid status' }, { status: 400 })
+    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
   }
 
   const { id } = await params
+  const { name, calculationType, amount, isTaxable, status } = parsed.data
+
   try {
     const todayDate = toDbDate(todayInJakarta())
 
-    const found = await prisma.$transaction(
+    const result = await prisma.$transaction(
       async (tx) => {
-        const anchor = await tx.payrollEarning.findUnique({ where: { id } })
-        if (!anchor) return false
+        const current = await tx.payrollEarning.findUnique({ where: { id } })
+        if (!current) return { kind: 'not_found' as const }
 
-        const targetKey = buildEarningGroupKey(anchor.companyId, anchor.siteId, anchor.positionId, anchor.name)
-        const siblings = (
-          await tx.payrollEarning.findMany({
-            where: {
-              companyId: anchor.companyId,
-              siteId: anchor.siteId,
-              positionId: anchor.positionId,
-            },
-            select: { id: true, companyId: true, siteId: true, positionId: true, name: true },
-          })
-        ).filter((row) => buildEarningGroupKey(row.companyId, row.siteId, row.positionId, row.name) === targetKey)
+        const oldNormalized = current.name.trim().toLowerCase()
+        const newNormalized = name.toLowerCase()
 
-        await tx.payrollEarning.updateMany({
-          where: { id: { in: siblings.map((s) => s.id) } },
+        const allRows = await tx.payrollEarning.findMany({
+          select: { id: true, name: true },
+        })
+
+        const siblingIds = allRows
+          .filter((row) => row.name.trim().toLowerCase() === oldNormalized)
+          .map((row) => row.id)
+
+        if (newNormalized !== oldNormalized) {
+          const conflict = allRows.some(
+            (row) => !siblingIds.includes(row.id) && row.name.trim().toLowerCase() === newNormalized,
+          )
+          if (conflict) return { kind: 'duplicate' as const }
+        }
+
+        const updated = await tx.payrollEarning.update({
+          where: { id },
           data: {
-            status: parsed.data.status,
-            effectiveTo: parsed.data.status === 'inactive' ? todayDate : null,
+            name,
+            calculationType,
+            amount,
+            isTaxable,
+            status,
+            effectiveTo: status === 'inactive' ? todayDate : null,
           },
         })
 
-        return true
+        if (siblingIds.length > 1) {
+          const otherSiblingIds = siblingIds.filter((siblingId) => siblingId !== id)
+          if (otherSiblingIds.length > 0) {
+            await tx.payrollEarning.updateMany({
+              where: { id: { in: otherSiblingIds } },
+              data: {
+                name,
+                status,
+                effectiveTo: status === 'inactive' ? todayDate : null,
+              },
+            })
+          }
+        }
+
+        return { kind: 'ok' as const, rule: serializeMasterEarning(updated) }
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
     )
 
-    if (!found) return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
+    if (result.kind === 'not_found') {
+      return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
+    }
+    if (result.kind === 'duplicate') {
+      return NextResponse.json(
+        { error: 'An earning rule with this name already exists.' },
+        { status: 409 },
+      )
+    }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json(result.rule)
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
       return NextResponse.json(
@@ -65,34 +101,49 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
         { status: 409 },
       )
     }
-    console.error('[v0] Failed to update earning status:', error)
-    return NextResponse.json({ error: 'Failed to update earning status' }, { status: 500 })
+    console.error('[v0] Failed to update earning rule:', error)
+    return NextResponse.json({ error: 'Failed to update earning rule' }, { status: 500 })
   }
 }
 
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(_req: NextRequest, { params }: RouteContext) {
   const denied = await access()
   if (denied) return denied
 
   const { id } = await params
+
   try {
     const todayDate = toDbDate(todayInJakarta())
-    const deleted = await prisma.payrollEarning.deleteMany({
-      where: {
-        id,
-        effectiveFrom: { gt: todayDate },
-      },
-    })
 
-    if (deleted.count === 0) {
-      const existing = await prisma.payrollEarning.findUnique({ where: { id }, select: { id: true } })
-      if (!existing) return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
-      return NextResponse.json({ error: 'Only a scheduled change can be cancelled' }, { status: 400 })
+    const updated = await prisma.$transaction(
+      async (tx) => {
+        const current = await tx.payrollEarning.findUnique({ where: { id } })
+        if (!current) return null
+
+        const normalized = current.name.trim().toLowerCase()
+        const siblingIds = (
+          await tx.payrollEarning.findMany({ select: { id: true, name: true } })
+        )
+          .filter((row) => row.name.trim().toLowerCase() === normalized)
+          .map((row) => row.id)
+
+        await tx.payrollEarning.updateMany({
+          where: { id: { in: siblingIds } },
+          data: { status: 'inactive', effectiveTo: todayDate },
+        })
+
+        return tx.payrollEarning.findUnique({ where: { id } })
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    )
+
+    if (!updated) {
+      return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
     }
 
-    return NextResponse.json({ ok: true })
+    return NextResponse.json(serializeMasterEarning(updated))
   } catch (error) {
-    console.error('[v0] Failed to cancel scheduled earning:', error)
-    return NextResponse.json({ error: 'Failed to cancel scheduled change' }, { status: 500 })
+    console.error('[v0] Failed to deactivate earning rule:', error)
+    return NextResponse.json({ error: 'Failed to deactivate earning rule' }, { status: 500 })
   }
 }

@@ -2,26 +2,9 @@
 
 import { useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { Building2, CalendarClock, Edit2, Plus, Power, RotateCcw } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,390 +15,213 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { EARNING_CALCULATION_LABELS, EARNING_UNIT_LABELS } from '@/lib/payroll-earnings'
-import { EarningDialog, type EarningDialogState } from './earning-dialog'
-import {
-  formatDate,
-  formatRupiah,
-  type EarningCalculationType,
-  type EarningGroupRow,
-  type EarningsResponse,
+import { earningCalculationGroups } from '@/lib/payroll-earnings'
+import { EarningDialog } from './earning-dialog'
+import { EarningRuleGroup } from './earning-rule-group'
+import type {
+  EarningCalculationType,
+  MasterEarningFormValues,
+  MasterEarningRule,
+  MasterEarningsResponse,
 } from './types'
 
 const ENDPOINT = '/api/payroll/earnings'
 
-async function fetcher(url: string): Promise<EarningsResponse> {
+async function fetcher(url: string): Promise<MasterEarningsResponse> {
   const res = await fetch(url)
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error ?? 'Failed to load payroll earnings')
+  if (!res.ok) throw new Error(body.error ?? 'Failed to load payroll earning rules')
   return body
+}
+
+function toPayload(values: MasterEarningFormValues) {
+  return {
+    name: values.name,
+    calculationType: values.calculationType,
+    amount: Number(values.amount),
+    isTaxable: values.isTaxable,
+    status: values.status,
+  }
 }
 
 export function EarningsTab() {
   const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
-  const [dialogState, setDialogState] = useState<EarningDialogState | null>(null)
-  const [clientFilter, setClientFilter] = useState<string>('all')
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [defaultCalculationType, setDefaultCalculationType] =
+    useState<EarningCalculationType>('fixed_monthly')
+  const [editingRule, setEditingRule] = useState<MasterEarningRule | null>(null)
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all')
-  const [statusTarget, setStatusTarget] = useState<EarningGroupRow | null>(null)
+  const [deactivateTarget, setDeactivateTarget] = useState<MasterEarningRule | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const defaultEffectiveDate = data?.today ? `${data.today.slice(0, 8)}01` : ''
+  const openCreate = (calculationType: EarningCalculationType = 'fixed_monthly') => {
+    setEditingRule(null)
+    setDefaultCalculationType(calculationType)
+    setDialogOpen(true)
+  }
 
-  const filteredCompanies = useMemo(() => {
-    if (!data) return []
-    const companies =
-      clientFilter === 'all'
-        ? data.companies
-        : data.companies.filter((c) => c.companyId === clientFilter)
+  const openEdit = (rule: MasterEarningRule) => {
+    setEditingRule(rule)
+    setDefaultCalculationType(rule.calculationType)
+    setDialogOpen(true)
+  }
 
-    return companies.map((company) => ({
-      ...company,
-      rows:
-        statusFilter === 'all'
-          ? company.rows
-          : company.rows.filter((row) => row.status === statusFilter),
-    }))
-  }, [data, clientFilter, statusFilter])
-
-  const handleCreate = async (payload: {
-    companyId: string
-    siteId: string | null
-    positionId: string | null
-    name: string
-    calculationType: EarningCalculationType
-    amount: number
-    isTaxable: boolean
-  }) => {
-    const res = await fetch(ENDPOINT, {
-      method: 'POST',
+  const handleSubmit = async (values: MasterEarningFormValues) => {
+    const res = await fetch(editingRule ? `${ENDPOINT}/${editingRule.id}` : ENDPOINT, {
+      method: editingRule ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(toPayload(values)),
     })
     const body = await res.json().catch(() => ({}))
     if (!res.ok) return (body.error as string) ?? 'Failed to save earning rule'
+
     await mutate()
-    setDialogState(null)
+    setDialogOpen(false)
     return null
   }
 
-  const handleUpdate = async (payload: {
-    groupId: string
-    name: string
-    calculationType: EarningCalculationType
-    amount: number
-    isTaxable: boolean
-  }) => {
-    const res = await fetch(ENDPOINT, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    const body = await res.json().catch(() => ({}))
-    if (!res.ok) return (body.error as string) ?? 'Failed to update earning rule'
-    await mutate()
-    setDialogState(null)
-    return null
-  }
-
-  const handleCancelScheduled = async (scheduledId: string) => {
+  const handleDeactivate = async () => {
+    if (!deactivateTarget) return
     setActionError(null)
-    const res = await fetch(`${ENDPOINT}/${scheduledId}`, { method: 'DELETE' })
+    const res = await fetch(`${ENDPOINT}/${deactivateTarget.id}`, { method: 'DELETE' })
     if (!res.ok) {
       const body = await res.json().catch(() => ({}))
-      setActionError(body.error ?? 'Failed to cancel scheduled change')
-      return
-    }
-    await mutate()
-  }
-
-  const handleConfirmToggleStatus = async () => {
-    if (!statusTarget) return
-    setActionError(null)
-    const nextStatus = statusTarget.status === 'active' ? 'inactive' : 'active'
-    const res = await fetch(`${ENDPOINT}/${statusTarget.representativeId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
-    })
-    if (!res.ok) {
-      const body = await res.json().catch(() => ({}))
-      setActionError(body.error ?? 'Failed to update earning status')
+      setActionError(body.error ?? 'Failed to deactivate earning rule')
     } else {
       await mutate()
     }
-    setStatusTarget(null)
+    setDeactivateTarget(null)
   }
 
-  if (isLoading) {
-    return (
-      <div className="space-y-4">
-        <Skeleton className="h-48 w-full" />
-        <Skeleton className="h-48 w-full" />
-      </div>
-    )
-  }
+  const allRules = useMemo(() => data?.rules ?? [], [data])
+  const activeCount = useMemo(
+    () => allRules.filter((rule) => rule.status === 'active').length,
+    [allRules],
+  )
+  const inactiveCount = allRules.length - activeCount
 
-  if (error) {
-    return (
-      <div role="alert" className="rounded-lg border border-destructive/40 p-6 text-sm text-destructive">
-        {error.message}
-      </div>
-    )
-  }
+  const visibleRules = useMemo(() => {
+    if (statusFilter === 'all') return allRules
+    return allRules.filter((rule) => rule.status === statusFilter)
+  }, [allRules, statusFilter])
 
-  const companies = data?.companies ?? []
+  const groupsWithRules = useMemo(
+    () =>
+      earningCalculationGroups
+        .map((group) => ({
+          group,
+          rules: visibleRules.filter((rule) => rule.calculationType === group.id),
+        }))
+        .filter(({ rules }) => rules.length > 0),
+    [visibleRules],
+  )
 
   return (
     <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex rounded-lg bg-muted p-0.5"
+          role="group"
+          aria-label="Filter earning rules by status"
+        >
+          {(
+            [
+              { id: 'all', label: `All (${allRules.length})` },
+              { id: 'active', label: `Active (${activeCount})` },
+              { id: 'inactive', label: `Inactive (${inactiveCount})` },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setStatusFilter(item.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors tabular-nums ${
+                statusFilter === item.id
+                  ? 'bg-background text-foreground shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <Button onClick={() => openCreate('fixed_monthly')} disabled={!data} className="gap-2">
+          <Plus className="h-4 w-4" />
+          Add Earning Rule
+        </Button>
+      </div>
+
       {actionError && (
         <p role="alert" className="text-sm text-destructive">
           {actionError}
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <Select value={clientFilter} onValueChange={setClientFilter}>
-            <SelectTrigger className="w-[220px]" aria-label="Filter by client">
-              <SelectValue placeholder="All Clients" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Clients</SelectItem>
-              {companies.map((c) => (
-                <SelectItem key={c.companyId} value={c.companyId}>
-                  {c.companyName}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <Select value={statusFilter} onValueChange={(v) => setStatusFilter(v as 'all' | 'active' | 'inactive')}>
-            <SelectTrigger className="w-[160px]" aria-label="Filter by status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Statuses</SelectItem>
-              <SelectItem value="active">Active Only</SelectItem>
-              <SelectItem value="inactive">Inactive Only</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        <Button
-          onClick={() => setDialogState({ mode: 'create', defaultCompanyId: clientFilter !== 'all' ? clientFilter : undefined })}
-          disabled={companies.length === 0}
-          className="gap-2"
-        >
-          <Plus className="h-4 w-4" />
-          Add Earning
-        </Button>
-      </div>
-
-      {companies.length === 0 && (
-        <div className="rounded-lg border p-6 text-sm text-muted-foreground">
-          No clients found. Add a client company first before configuring recurring earnings.
+      {isLoading && (
+        <div className="space-y-4">
+          <Skeleton className="h-44 w-full" />
+          <Skeleton className="h-44 w-full" />
         </div>
       )}
 
-      {filteredCompanies.map((company) => {
-        const activeCount = company.rows.filter((r) => r.status === 'active').length
-        return (
-          <Card key={company.companyId}>
-            <CardHeader>
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <Building2 className="h-5 w-5 text-muted-foreground" />
-                  <div>
-                    <CardTitle>{company.companyName}</CardTitle>
-                    <CardDescription>
-                      {company.sites.length} {company.sites.length === 1 ? 'Site' : 'Sites'} • {activeCount} active{' '}
-                      {activeCount === 1 ? 'earning' : 'earnings'}
-                    </CardDescription>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Badge variant="secondary">
-                    {company.rows.length} {company.rows.length === 1 ? 'Earning' : 'Earnings'}
-                  </Badge>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="gap-1.5"
-                    onClick={() => setDialogState({ mode: 'create', defaultCompanyId: company.companyId, lockCompany: true })}
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    Add
-                  </Button>
-                </div>
-              </div>
-            </CardHeader>
+      {error && (
+        <div role="alert" className="rounded-lg border border-destructive/40 p-6 text-sm text-destructive">
+          {error.message}
+        </div>
+      )}
 
-            <CardContent>
-              <div className="overflow-x-auto rounded-lg border">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="min-w-[200px]">Category</TableHead>
-                      <TableHead className="min-w-[180px]">Scope</TableHead>
-                      <TableHead className="min-w-[150px]">Calculation</TableHead>
-                      <TableHead className="min-w-[160px] text-right">Amount</TableHead>
-                      <TableHead className="w-[120px] text-center">Tax</TableHead>
-                      <TableHead className="w-[100px] text-center">Status</TableHead>
-                      <TableHead className="w-[110px] text-right">Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {company.rows.length === 0 && (
-                      <TableRow>
-                        <TableCell colSpan={7} className="py-6 text-center text-sm text-muted-foreground">
-                          No earning rules configured for this client yet.
-                        </TableCell>
-                      </TableRow>
-                    )}
+      {data && allRules.length === 0 && (
+        <div className="rounded-lg border border-dashed p-10 text-center">
+          <p className="font-medium">No earning rules yet</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Add your first earning rule here, then assign it to sites in Payroll Management.
+          </p>
+        </div>
+      )}
 
-                    {company.rows.map((row) => {
-                      const activeVersion = row.current ?? row.scheduled
-                      const isInactive = row.status === 'inactive'
+      {data && allRules.length > 0 && groupsWithRules.length === 0 && (
+        <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">
+          No {statusFilter} earning rules found.
+        </div>
+      )}
 
-                      return (
-                        <TableRow key={row.key} className={isInactive ? 'opacity-65' : undefined}>
-                          <TableCell>
-                            <div className="space-y-1">
-                              <p className="font-medium">{row.name}</p>
-                              {row.current && (
-                                <p className="text-xs text-muted-foreground">
-                                  Since {formatDate(row.current.effectiveFrom)}
-                                </p>
-                              )}
-                              {row.scheduled && (
-                                <div className="mt-1.5 flex flex-wrap items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs">
-                                  <CalendarClock className="h-3.5 w-3.5 shrink-0 text-warning" />
-                                  <span>
-                                    Upcoming ({formatDate(row.scheduled.effectiveFrom)}):{' '}
-                                    <strong>{formatRupiah(row.scheduled.amount)}</strong>{' '}
-                                    {EARNING_UNIT_LABELS[row.scheduled.calculationType]}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCancelScheduled(row.scheduled!.id)}
-                                    className="font-medium text-destructive underline-offset-2 hover:underline"
-                                  >
-                                    Cancel change
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </TableCell>
-
-                          <TableCell className="text-sm">
-                            <div className="flex flex-wrap gap-1.5">
-                              <Badge variant="outline">
-                                {row.siteName ? `${row.siteName}${row.siteCode ? ` (${row.siteCode})` : ''}` : 'All Sites'}
-                              </Badge>
-                              <Badge variant="outline">
-                                {row.positionName ?? 'All Positions'}
-                              </Badge>
-                            </div>
-                          </TableCell>
-
-                          <TableCell className="text-sm">
-                            {activeVersion ? EARNING_CALCULATION_LABELS[activeVersion.calculationType] : '-'}
-                          </TableCell>
-
-                          <TableCell className="text-right font-medium">
-                            {activeVersion ? (
-                              <div>
-                                <span>{formatRupiah(activeVersion.amount)}</span>
-                                <span className="ml-1 text-xs font-normal text-muted-foreground">
-                                  {EARNING_UNIT_LABELS[activeVersion.calculationType]}
-                                </span>
-                              </div>
-                            ) : (
-                              '-'
-                            )}
-                          </TableCell>
-
-                          <TableCell className="text-center">
-                            {activeVersion?.isTaxable ? (
-                              <Badge variant="secondary">Taxable</Badge>
-                            ) : (
-                              <Badge variant="outline">Non-taxable</Badge>
-                            )}
-                          </TableCell>
-
-                          <TableCell className="text-center">
-                            {row.status === 'active' ? (
-                              <Badge className="bg-emerald-500/15 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-400">
-                                Active
-                              </Badge>
-                            ) : (
-                              <Badge variant="secondary">Inactive</Badge>
-                            )}
-                          </TableCell>
-
-                          <TableCell className="space-x-1 text-right">
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={isInactive}
-                              onClick={() => setDialogState({ mode: 'edit', row })}
-                              aria-label={`Edit ${row.name}`}
-                              title={isInactive ? 'Reactivate this rule before editing' : `Edit ${row.name}`}
-                            >
-                              <Edit2 className="h-4 w-4" />
-                            </Button>
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() => setStatusTarget(row)}
-                              aria-label={row.status === 'active' ? `Deactivate ${row.name}` : `Activate ${row.name}`}
-                              title={row.status === 'active' ? 'Deactivate' : 'Activate'}
-                            >
-                              {row.status === 'active' ? (
-                                <Power className="h-4 w-4 text-muted-foreground" />
-                              ) : (
-                                <RotateCcw className="h-4 w-4 text-muted-foreground" />
-                              )}
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      )
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            </CardContent>
-          </Card>
-        )
-      })}
+      <div className="space-y-6">
+        {groupsWithRules.map(({ group, rules }) => (
+          <EarningRuleGroup
+            key={group.id}
+            group={group}
+            rules={rules}
+            onAdd={openCreate}
+            onEdit={openEdit}
+            onDeactivate={setDeactivateTarget}
+          />
+        ))}
+      </div>
 
       <EarningDialog
-        state={dialogState}
-        companies={companies}
-        positions={data?.positions ?? []}
-        defaultEffectiveDate={defaultEffectiveDate}
-        onOpenChange={(open) => !open && setDialogState(null)}
-        onCreate={handleCreate}
-        onUpdate={handleUpdate}
+        open={dialogOpen}
+        rule={editingRule}
+        defaultCalculationType={defaultCalculationType}
+        onOpenChange={setDialogOpen}
+        onSubmit={handleSubmit}
       />
 
-      <AlertDialog open={statusTarget !== null} onOpenChange={(open) => !open && setStatusTarget(null)}>
+      <AlertDialog
+        open={Boolean(deactivateTarget)}
+        onOpenChange={(open) => !open && setDeactivateTarget(null)}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {statusTarget?.status === 'active' ? 'Deactivate earning rule' : 'Reactivate earning rule'}
-            </AlertDialogTitle>
+            <AlertDialogTitle>Deactivate earning rule?</AlertDialogTitle>
             <AlertDialogDescription>
-              {statusTarget?.status === 'active'
-                ? `This deactivates "${statusTarget.name}" while preserving its historical records for past payslips.`
-                : `This reactivates "${statusTarget?.name}" so it can be included in upcoming payroll calculations.`}
+              Deactivating {deactivateTarget?.name} will mark this earning rule as inactive while
+              preserving historical payroll records.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleConfirmToggleStatus}>
-              {statusTarget?.status === 'active' ? 'Deactivate' : 'Activate'}
-            </AlertDialogAction>
+            <AlertDialogCancel>Keep Active</AlertDialogCancel>
+            <AlertDialogAction onClick={handleDeactivate}>Deactivate</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

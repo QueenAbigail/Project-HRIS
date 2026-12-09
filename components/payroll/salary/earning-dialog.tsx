@@ -1,384 +1,291 @@
 'use client'
 
-import { useMemo, useState } from 'react'
-import { Loader2, Save } from 'lucide-react'
+import { useState } from 'react'
+import { Save } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
-import { EARNING_CALCULATION_LABELS } from '@/lib/payroll-earnings'
-import {
-  formatRupiah,
-  type CompanyEarnings,
-  type EarningCalculationType,
-  type EarningGroupRow,
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { EARNING_UNIT_LABELS } from '@/lib/payroll-earnings'
+import type {
+  EarningCalculationType,
+  EarningRuleStatus,
+  MasterEarningFormValues,
+  MasterEarningRule,
 } from './types'
 
-const ALL_VALUE = '__all__'
-
-export interface EarningDialogState {
-  mode: 'create' | 'edit'
-  defaultCompanyId?: string
-  lockCompany?: boolean
-  row?: EarningGroupRow
+function getInitialForm(
+  rule: MasterEarningRule | null,
+  defaultCalculationType: EarningCalculationType,
+): MasterEarningFormValues {
+  if (rule) {
+    return {
+      name: rule.name,
+      calculationType: rule.calculationType,
+      amount: String(rule.amount),
+      isTaxable: rule.isTaxable,
+      status: rule.status,
+    }
+  }
+  return {
+    name: '',
+    calculationType: defaultCalculationType,
+    amount: '',
+    isTaxable: true,
+    status: 'active',
+  }
 }
 
-interface EarningDialogProps {
-  state: EarningDialogState | null
-  companies: CompanyEarnings[]
-  positions: { id: string; name: string }[]
-  defaultEffectiveDate: string
-  onOpenChange: (open: boolean) => void
-  onCreate: (payload: {
-    companyId: string
-    siteId: string | null
-    positionId: string | null
-    name: string
-    calculationType: EarningCalculationType
-    amount: number
-    isTaxable: boolean
-  }) => Promise<string | null>
-  onUpdate: (payload: {
-    groupId: string
-    name: string
-    calculationType: EarningCalculationType
-    amount: number
-    isTaxable: boolean
-  }) => Promise<string | null>
-}
-
-export function EarningDialog({
-  state,
-  companies,
-  positions,
-  onOpenChange,
-  onCreate,
-  onUpdate,
-}: EarningDialogProps) {
-  const formKey = state
-    ? `${state.mode}:${state.lockCompany ? 'locked' : 'open'}:${state.row?.representativeId ?? state.defaultCompanyId ?? 'new'}`
-    : 'closed'
-
-  return (
-    <Dialog open={state !== null} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[90vh] flex-col overflow-hidden sm:max-w-xl">
-        {state && (
-          <EarningDialogForm
-            key={formKey}
-            state={state}
-            companies={companies}
-            positions={positions}
-            onCancel={() => onOpenChange(false)}
-            onCreate={onCreate}
-            onUpdate={onUpdate}
-          />
-        )}
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-function EarningDialogForm({
-  state,
-  companies,
-  positions,
+function EarningRuleForm({
+  rule,
+  defaultCalculationType,
   onCancel,
-  onCreate,
-  onUpdate,
+  onSubmit,
 }: {
-  state: EarningDialogState
-  companies: CompanyEarnings[]
-  positions: { id: string; name: string }[]
+  rule: MasterEarningRule | null
+  defaultCalculationType: EarningCalculationType
   onCancel: () => void
-  onCreate: EarningDialogProps['onCreate']
-  onUpdate: EarningDialogProps['onUpdate']
+  onSubmit: (values: MasterEarningFormValues) => Promise<string | null>
 }) {
-  const isEdit = state.mode === 'edit' && Boolean(state.row)
-  const hideClientField = isEdit || Boolean(state.lockCompany)
-  const preset = isEdit && state.row ? state.row.scheduled ?? state.row.current : null
-
-  const [companyId, setCompanyId] = useState(
-    isEdit && state.row ? state.row.companyId : state.defaultCompanyId ?? companies[0]?.companyId ?? '',
+  const [form, setForm] = useState<MasterEarningFormValues>(() =>
+    getInitialForm(rule, defaultCalculationType),
   )
-  const [siteId, setSiteId] = useState<string>(
-    isEdit && state.row ? state.row.siteId ?? ALL_VALUE : ALL_VALUE,
-  )
-  const [positionId, setPositionId] = useState<string>(
-    isEdit && state.row ? state.row.positionId ?? ALL_VALUE : ALL_VALUE,
-  )
-  const [name, setName] = useState(isEdit && state.row ? state.row.name : '')
-  const [calculationType, setCalculationType] = useState<EarningCalculationType>(
-    preset?.calculationType ?? 'fixed_monthly',
-  )
-  const [amountInput, setAmountInput] = useState(preset ? String(preset.amount) : '')
-  const [isTaxable, setIsTaxable] = useState(preset?.isTaxable ?? true)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const selectedCompany = useMemo(
-    () => companies.find((c) => c.companyId === companyId) ?? null,
-    [companies, companyId],
-  )
-
-  const amount = amountInput === '' ? null : Number(amountInput)
-
-  const handleCompanyChange = (value: string) => {
-    setCompanyId(value)
-    setSiteId(ALL_VALUE)
+  const update = <K extends keyof MasterEarningFormValues>(
+    key: K,
+    value: MasterEarningFormValues[K],
+  ) => {
+    setForm((current) => ({ ...current, [key]: value }))
   }
 
-  const handleSave = async () => {
-    if (saving) return
-    if (!companyId) {
-      setError('Select a client')
-      return
-    }
-    if (!name.trim()) {
-      setError('Enter an earning name')
-      return
-    }
-    if (amount === null || Number.isNaN(amount)) {
-      setError('Enter an amount (use 0 for none)')
-      return
-    }
+  const numericAmount = Number(form.amount)
+  const hasValidPreview =
+    form.amount.trim() !== '' && Number.isFinite(numericAmount) && numericAmount >= 0
+  const formattedPreview = `Rp ${numericAmount.toLocaleString('id-ID')} ${
+    EARNING_UNIT_LABELS[form.calculationType]
+  }`
 
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault()
     setSaving(true)
     setError(null)
-    try {
-      const message =
-        isEdit && state.row
-          ? await onUpdate({
-              groupId: state.row.representativeId,
-              name: name.trim(),
-              calculationType,
-              amount,
-              isTaxable,
-            })
-          : await onCreate({
-              companyId,
-              siteId: siteId === ALL_VALUE ? null : siteId,
-              positionId: positionId === ALL_VALUE ? null : positionId,
-              name: name.trim(),
-              calculationType,
-              amount,
-              isTaxable,
-            })
-      if (message) setError(message)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save earning rule')
-    } finally {
+    const result = await onSubmit(form)
+    if (result) {
+      setError(result)
       setSaving(false)
+      return
     }
+    setSaving(false)
+    onCancel()
   }
 
-  const editScopeSubtitle = useMemo(() => {
-    if (!isEdit || !state.row) return ''
-    const siteLabel = state.row.siteName
-      ? `${state.row.siteName}${state.row.siteCode ? ` (${state.row.siteCode})` : ''}`
-      : 'All Sites'
-    const positionLabel = state.row.positionName ?? 'All Positions'
-    return `${selectedCompany?.companyName ?? ''} · ${siteLabel} · ${positionLabel}`
-  }, [isEdit, selectedCompany, state.row])
-
   return (
-    <>
-      <DialogHeader className="shrink-0">
-        <DialogTitle>{isEdit ? 'Edit Earning Rule' : 'Add Earning Rule'}</DialogTitle>
-        <DialogDescription>
-          {isEdit && state.row
-            ? editScopeSubtitle
-            : hideClientField
-              ? selectedCompany?.companyName ?? 'Selected Client'
-              : 'Configure a recurring earning component for a client.'}
-        </DialogDescription>
-      </DialogHeader>
-
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-1">
-        {!isEdit && (
-          <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-                {hideClientField ? 'Scope' : 'Client & Scope'}
-              </span>
-              <span className="text-xs text-muted-foreground">Optional site & position filter</span>
-            </div>
-
-            {!hideClientField && (
-              <div className="space-y-1.5">
-                <Label htmlFor="earning-client" className="text-xs">
-                  Client
-                </Label>
-                <Select value={companyId} onValueChange={handleCompanyChange}>
-                  <SelectTrigger id="earning-client" className="w-full bg-background">
-                    <SelectValue placeholder="Select client" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {companies.map((company) => (
-                      <SelectItem key={company.companyId} value={company.companyId}>
-                        {company.companyName}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="earning-site" className="text-xs">
-                  Site (Optional)
-                </Label>
-                <Select value={siteId} onValueChange={setSiteId} disabled={!selectedCompany}>
-                  <SelectTrigger id="earning-site" className="w-full bg-background">
-                    <SelectValue placeholder="All Sites" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_VALUE}>All Sites</SelectItem>
-                    {(selectedCompany?.sites ?? []).map((site) => (
-                      <SelectItem key={site.id} value={site.id}>
-                        {site.name} ({site.code})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="earning-position" className="text-xs">
-                  Position (Optional)
-                </Label>
-                <Select value={positionId} onValueChange={setPositionId}>
-                  <SelectTrigger id="earning-position" className="w-full bg-background">
-                    <SelectValue placeholder="All Positions" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_VALUE}>All Positions</SelectItem>
-                    {positions.map((pos) => (
-                      <SelectItem key={pos.id} value={pos.id}>
-                        {pos.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2.5">
-          <span className="block text-xs font-semibold tracking-wider text-muted-foreground uppercase">
-            Component & Rate
+    <form onSubmit={submit} className="space-y-4 pt-1">
+      <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Rule Identity
           </span>
+          <span className="text-xs text-muted-foreground">Name, tax &amp; availability</span>
+        </div>
 
-          <div className="space-y-1.5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="space-y-1.5 sm:col-span-6">
             <Label htmlFor="earning-name" className="text-xs">
               Earning Name
             </Label>
             <Input
               id="earning-name"
+              required
+              value={form.name}
+              onChange={(e) => update('name', e.target.value)}
+              placeholder="e.g., Transport, Uang Makan, Tunjangan Shift"
               className="bg-background"
-              placeholder="e.g. Meal, Transport, Extra Fooding"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="earning-calculation" className="text-xs">
-                Calculation
-              </Label>
-              <Select
-                value={calculationType}
-                onValueChange={(value) => setCalculationType(value as EarningCalculationType)}
-              >
-                <SelectTrigger id="earning-calculation" className="w-full bg-background">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(Object.keys(EARNING_CALCULATION_LABELS) as EarningCalculationType[]).map((type) => (
-                    <SelectItem key={type} value={type}>
-                      {EARNING_CALCULATION_LABELS[type]}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="earning-amount" className="text-xs">
-                Amount (Rp)
-              </Label>
-              <Input
-                id="earning-amount"
-                inputMode="numeric"
-                autoComplete="off"
-                className="bg-background tabular-nums"
-                placeholder="e.g. 25000"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value.replace(/\D/g, ''))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) handleSave()
-                }}
-              />
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center justify-between rounded-lg border bg-muted/20 p-3.5">
-          <div className="space-y-0.5 pr-4">
-            <Label htmlFor="earning-taxable" className="text-sm font-medium">
-              Taxable (PPh 21)
+          <div className="space-y-1.5 sm:col-span-3">
+            <Label htmlFor="earning-tax" className="text-xs">
+              Tax (PPh 21)
             </Label>
-            <p className="text-xs text-muted-foreground">
-              Include this component in taxable gross income calculations.
-            </p>
+            <Select
+              value={form.isTaxable ? 'taxable' : 'non_taxable'}
+              onValueChange={(v) => update('isTaxable', v === 'taxable')}
+            >
+              <SelectTrigger id="earning-tax" className="w-full bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="taxable">Taxable</SelectItem>
+                <SelectItem value="non_taxable">Non-Taxable</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
-          <Switch id="earning-taxable" checked={isTaxable} onCheckedChange={setIsTaxable} />
-        </div>
 
-        <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/40 p-3 text-sm">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs text-emerald-800/80">
-              Rate Preview ({EARNING_CALCULATION_LABELS[calculationType]})
-            </span>
-            <span className="text-base font-bold tabular-nums text-emerald-700">
-              {amount !== null && !Number.isNaN(amount) ? formatRupiah(amount) : 'Rp 0'}
-            </span>
+          <div className="space-y-1.5 sm:col-span-3">
+            <Label htmlFor="earning-status" className="text-xs">
+              Status
+            </Label>
+            <Select
+              value={form.status}
+              onValueChange={(v) => update('status', v as EarningRuleStatus)}
+            >
+              <SelectTrigger id="earning-status" className="w-full bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="active">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-emerald-500" />
+                    Active
+                  </span>
+                </SelectItem>
+                <SelectItem value="inactive">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-muted-foreground/40" />
+                    Inactive
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
         </div>
-
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
       </div>
 
-      <DialogFooter className="shrink-0 border-t pt-3">
-        <Button variant="outline" onClick={onCancel} disabled={saving}>
+      <div className="space-y-3 rounded-lg border bg-muted/20 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-semibold tracking-wider text-muted-foreground uppercase">
+            Calculation &amp; Amount
+          </span>
+          {hasValidPreview && (
+            <span className="text-xs font-medium text-muted-foreground tabular-nums">
+              Preview: {formattedPreview}
+            </span>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+          <div className="space-y-1.5 sm:col-span-7">
+            <Label className="text-xs">Calculation Method</Label>
+            <div
+              className="grid h-9 grid-cols-3 rounded-md border bg-muted p-0.5"
+              role="group"
+              aria-label="Calculation method"
+            >
+              <button
+                type="button"
+                onClick={() => update('calculationType', 'fixed_monthly')}
+                className={`rounded-sm px-2 text-xs font-medium transition-colors ${
+                  form.calculationType === 'fixed_monthly'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Fixed Monthly
+              </button>
+              <button
+                type="button"
+                onClick={() => update('calculationType', 'per_attendance_day')}
+                className={`rounded-sm px-2 text-xs font-medium transition-colors ${
+                  form.calculationType === 'per_attendance_day'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Per Day
+              </button>
+              <button
+                type="button"
+                onClick={() => update('calculationType', 'per_shift')}
+                className={`rounded-sm px-2 text-xs font-medium transition-colors ${
+                  form.calculationType === 'per_shift'
+                    ? 'bg-background text-foreground shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Per Shift
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 sm:col-span-5">
+            <Label htmlFor="earning-amount" className="text-xs">
+              Amount (Rp)
+            </Label>
+            <div className="flex h-9 items-center overflow-hidden rounded-md border bg-background focus-within:ring-2 focus-within:ring-ring/50">
+              <span className="flex h-full items-center border-r bg-muted px-3 text-xs font-medium text-muted-foreground">
+                Rp
+              </span>
+              <Input
+                id="earning-amount"
+                type="number"
+                required
+                min={0}
+                step={1}
+                value={form.amount}
+                onChange={(e) => update('amount', e.target.value)}
+                placeholder="25000"
+                className="h-full border-0 bg-transparent tabular-nums shadow-none focus-visible:ring-0"
+              />
+              <span className="flex h-full items-center border-l bg-muted px-2.5 text-xs font-medium whitespace-nowrap text-muted-foreground">
+                {EARNING_UNIT_LABELS[form.calculationType]}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+
+      <div className="flex justify-end gap-2 pt-1">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
           Cancel
         </Button>
-        <Button onClick={handleSave} disabled={saving} className="gap-2">
-          {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-          Save
+        <Button type="submit" disabled={saving} className="gap-2">
+          <Save className="h-4 w-4" />
+          {saving ? 'Saving...' : 'Save Rule'}
         </Button>
-      </DialogFooter>
-    </>
+      </div>
+    </form>
+  )
+}
+
+export function EarningDialog({
+  open,
+  rule,
+  defaultCalculationType,
+  onOpenChange,
+  onSubmit,
+}: {
+  open: boolean
+  rule: MasterEarningRule | null
+  defaultCalculationType: EarningCalculationType
+  onOpenChange: (open: boolean) => void
+  onSubmit: (values: MasterEarningFormValues) => Promise<string | null>
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-2xl" aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{rule ? 'Edit Earning Rule' : 'Add Earning Rule'}</DialogTitle>
+        </DialogHeader>
+        {open && (
+          <EarningRuleForm
+            key={`${rule?.id ?? 'new'}-${defaultCalculationType}`}
+            rule={rule}
+            defaultCalculationType={defaultCalculationType}
+            onCancel={() => onOpenChange(false)}
+            onSubmit={onSubmit}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
   )
 }

@@ -50,50 +50,27 @@ export interface PositionSalaryResponse {
 }
 
 export type EarningCalculationType = 'fixed_monthly' | 'per_attendance_day' | 'per_shift'
+export type EarningRuleStatus = 'active' | 'inactive'
 
-export interface EarningVersion {
+export interface MasterEarningRule {
   id: string
+  name: string
   calculationType: EarningCalculationType
   amount: number
   isTaxable: boolean
-  effectiveFrom: string
-  effectiveTo: string | null
-  status: 'active' | 'inactive'
+  status: EarningRuleStatus
 }
 
-export interface EarningGroupRow {
-  key: string
-  representativeId: string
-  companyId: string
-  siteId: string | null
-  siteName: string | null
-  siteCode: string | null
-  positionId: string | null
-  positionName: string | null
+export interface MasterEarningFormValues {
   name: string
-  status: 'active' | 'inactive'
-  current: EarningVersion | null
-  scheduled: EarningVersion | null
-  pendingEffectiveDate: string
+  calculationType: EarningCalculationType
+  amount: string
+  isTaxable: boolean
+  status: EarningRuleStatus
 }
 
-export interface CompanyEarningSite {
-  id: string
-  name: string
-  code: string
-}
-
-export interface CompanyEarnings {
-  companyId: string
-  companyName: string
-  sites: CompanyEarningSite[]
-  rows: EarningGroupRow[]
-}
-
-export interface EarningsResponse {
-  today: string
-  companies: CompanyEarnings[]
-  positions: { id: string; name: string }[]
+export interface MasterEarningsResponse {
+  rules: MasterEarningRule[]
 }
 
 export function formatRupiah(value: number) {
