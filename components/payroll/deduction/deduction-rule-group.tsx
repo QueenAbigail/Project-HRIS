@@ -3,7 +3,7 @@
 import { Briefcase, Edit2, HeartPulse, Plus, Receipt, Shield, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { type DeductionRule, type DeductionType, deductionTypeGroups } from './types'
 
@@ -44,10 +44,7 @@ export function DeductionRuleGroup({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Icon className="h-5 w-5 shrink-0 text-muted-foreground" />
-            <div>
-              <CardTitle>{group.name}</CardTitle>
-              <CardDescription>{group.description}</CardDescription>
-            </div>
+            <CardTitle>{group.name}</CardTitle>
           </div>
           <Badge variant="secondary" className="tabular-nums">
             {rules.length} {rules.length === 1 ? 'Rule' : 'Rules'}

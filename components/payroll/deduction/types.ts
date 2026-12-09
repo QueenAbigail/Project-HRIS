@@ -26,13 +26,12 @@ export interface DeductionRuleFormValues {
 export const deductionTypeGroups: {
   id: DeductionType
   name: string
-  description: string
 }[] = [
-  { id: 'tax', name: 'Tax', description: 'Income & statutory tax' },
-  { id: 'insurance', name: 'Social Insurance', description: 'Employment protection (JKK, JKM)' },
-  { id: 'health', name: 'Health Insurance', description: 'Medical & BPJS Kesehatan' },
-  { id: 'pension', name: 'Pension', description: 'Retirement & old-age savings (JHT, JP)' },
-  { id: 'special', name: 'Special', description: 'Cooperative, loan, or custom deductions' },
+  { id: 'tax', name: 'Tax' },
+  { id: 'insurance', name: 'Social Insurance' },
+  { id: 'health', name: 'Health Insurance' },
+  { id: 'pension', name: 'Pension' },
+  { id: 'special', name: 'Special' },
 ]
 
 export interface SiteOption {
