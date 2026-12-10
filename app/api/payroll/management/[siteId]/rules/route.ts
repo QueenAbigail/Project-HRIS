@@ -3,14 +3,18 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, syncSitePayrollCalculations } from '@/lib/payroll-engine'
+import {
+  computePeriodWindow,
+  isValidMonthKey,
+  syncSitePayrollCalculations,
+} from '@/lib/payroll-engine'
 
 const toggleRuleSchema = z.object({
   kind: z.enum(['earning', 'deduction']),
   ruleId: z.string().min(1),
+  positionId: z.string().min(1).nullable().optional(),
   enabled: z.boolean(),
-  positionId: z.string().nullable().optional(),
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
 })
 
 export async function POST(
@@ -133,14 +137,15 @@ export async function POST(
           },
         })
       }
-    })
 
-    await syncSitePayrollCalculations({
-      siteId,
-      monthKey: window.monthKey,
-      actorId: user.id,
-      actorName: user.name,
-    })
+      await syncSitePayrollCalculations({
+        siteId,
+        monthKey: window.monthKey,
+        actorId: user.id,
+        actorName: user.name,
+        tx,
+      })
+    }, { timeout: 30000 })
 
     return NextResponse.json({ ok: true })
   } catch (err) {

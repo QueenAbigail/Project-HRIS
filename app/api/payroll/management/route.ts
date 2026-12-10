@@ -1,13 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   buildSiteValidationIssues,
   computePeriodWindow,
+  ensureSitePeriod,
+  isValidMonthKey,
   normalizeCutoffDay,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
+
+const syncAllSchema = z.object({
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').nullable().optional(),
+})
 
 async function requirePayrollAccess() {
   const user = await getCurrentUser()
@@ -23,7 +30,7 @@ export async function GET(req: NextRequest) {
   if (error) return error
 
   const monthParam = req.nextUrl.searchParams.get('month') // optional YYYY-MM
-  if (monthParam && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam)) {
+  if (monthParam && !isValidMonthKey(monthParam)) {
     return NextResponse.json({ error: 'Invalid month parameter' }, { status: 400 })
   }
 
@@ -146,11 +153,11 @@ export async function POST(req: NextRequest) {
   if (error || !user) return error!
 
   const rawBody = await req.json().catch(() => ({}))
-  const bodyObj = rawBody && typeof rawBody === 'object' ? (rawBody as { monthKey?: unknown }) : {}
-  const monthKey = typeof bodyObj.monthKey === 'string' ? bodyObj.monthKey : null
-  if (monthKey !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+  const parsed = syncAllSchema.safeParse(rawBody && typeof rawBody === 'object' ? rawBody : {})
+  if (!parsed.success) {
     return NextResponse.json({ error: 'Invalid monthKey' }, { status: 400 })
   }
+  const monthKey = parsed.data.monthKey ?? null
 
   try {
     const sites = await prisma.site.findMany({ select: { id: true, code: true } })

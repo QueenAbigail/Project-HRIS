@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, ensureSitePeriod } from '@/lib/payroll-engine'
+import { computePeriodWindow, ensureSitePeriod, isValidMonthKey } from '@/lib/payroll-engine'
 
 const importRowSchema = z.object({
   employeeCode: z.string().optional(),
@@ -18,7 +18,7 @@ const importRowSchema = z.object({
 })
 
 const importPayloadSchema = z.object({
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
   rows: z.array(importRowSchema).min(1).max(1000),
 })
 
@@ -39,74 +39,82 @@ export async function POST(
   }
 
   try {
-    const site = await prisma.site.findUnique({
-      where: { id: siteId },
-      select: { id: true, code: true, cutoffDay: true },
-    })
-    if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
-
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
-    const period = await ensureSitePeriod(site.id, window)
-    if (period.lockedAt) {
-      return NextResponse.json({ error: 'Periode sudah Finalized & Locked. Import Excel diblokir.' }, { status: 409 })
-    }
-
-    const [siteUsers, salaryRules, periodBonuses] = await Promise.all([
-      prisma.user.findMany({
-        where: { siteId, status: 'ACTIVE' },
-        select: { id: true, employeeCode: true, name: true, positionId: true },
-      }),
-      prisma.salaryRule.findMany({
-        where: {
-          siteId,
-          status: 'active',
-          effectiveDate: { lte: window.endDate },
-          OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
-        },
-        orderBy: { effectiveDate: 'desc' },
-      }),
-      prisma.payrollBonus.findMany({
-        where: {
-          payrollPeriodId: period.id,
-          status: { in: ['approved', 'included_in_payroll'] },
-        },
-      }),
-    ])
-
-    const byCode = new Map(
-      siteUsers
-        .filter((u) => u.employeeCode)
-        .map((u) => [u.employeeCode!.trim().toLowerCase(), u]),
-    )
-    const nameCounts = new Map<string, number>()
-    for (const u of siteUsers) {
-      const k = u.name.trim().toLowerCase()
-      nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1)
-    }
-    const byName = new Map(
-      siteUsers
-        .filter((u) => nameCounts.get(u.name.trim().toLowerCase()) === 1)
-        .map((u) => [u.name.trim().toLowerCase(), u]),
-    )
-
-    const bonusSumByUser = new Map<string, number>()
-    for (const b of periodBonuses) {
-      const cat = (b.notes ?? 'bonus').toLowerCase()
-      if (cat !== 'overtime' && cat !== 'deduction') {
-        bonusSumByUser.set(b.userId, (bonusSumByUser.get(b.userId) ?? 0) + Number(b.amount))
-      }
-    }
-
     const { importedCount, skippedCount } = await prisma.$transaction(
       async (tx) => {
+        await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
+        const site = await tx.site.findUnique({
+          where: { id: siteId },
+          select: { id: true, code: true, cutoffDay: true },
+        })
+        if (!site) throw new Error('SITE_NOT_FOUND')
+
+        const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+        const period = await ensureSitePeriod(site.id, window, tx)
+
+        await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
         const claimed = await tx.payrollPeriod.updateMany({
           where: { id: period.id, lockedAt: null },
           data: { updatedAt: new Date() },
         })
         if (claimed.count === 0) throw new Error('LOCKED')
 
+        const [siteUsers, salaryRules, periodBonuses] = await Promise.all([
+          tx.user.findMany({
+            where: { siteId, status: 'ACTIVE' },
+            select: { id: true, employeeCode: true, name: true, positionId: true },
+          }),
+          tx.salaryRule.findMany({
+            where: {
+              siteId,
+              status: 'active',
+              effectiveDate: { lte: window.endDate },
+              OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
+            },
+            orderBy: { effectiveDate: 'desc' },
+          }),
+          tx.payrollBonus.findMany({
+            where: {
+              payrollPeriodId: period.id,
+              status: { in: ['approved', 'included_in_payroll'] },
+            },
+          }),
+        ])
+
+        const byCode = new Map(
+          siteUsers
+            .filter((u) => u.employeeCode)
+            .map((u) => [u.employeeCode!.trim().toLowerCase(), u]),
+        )
+        const nameCounts = new Map<string, number>()
+        for (const u of siteUsers) {
+          const k = u.name.trim().toLowerCase()
+          nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1)
+        }
+        const byName = new Map(
+          siteUsers
+            .filter((u) => nameCounts.get(u.name.trim().toLowerCase()) === 1)
+            .map((u) => [u.name.trim().toLowerCase(), u]),
+        )
+
+        const bonusSumByUser = new Map<string, number>()
+        const overtimeAdjByUser = new Map<string, number>()
+        const deductionAdjByUser = new Map<string, number>()
+        for (const b of periodBonuses) {
+          const cat = (b.notes ?? 'bonus').toLowerCase()
+          const amt = Number(b.amount)
+          if (cat === 'overtime') {
+            overtimeAdjByUser.set(b.userId, (overtimeAdjByUser.get(b.userId) ?? 0) + amt)
+          } else if (cat === 'deduction') {
+            deductionAdjByUser.set(b.userId, (deductionAdjByUser.get(b.userId) ?? 0) + amt)
+          } else {
+            bonusSumByUser.set(b.userId, (bonusSumByUser.get(b.userId) ?? 0) + amt)
+          }
+        }
+
         let imported = 0
         let skipped = 0
+        const seenUserIds = new Set<string>()
 
         for (const row of parsed.data.rows) {
           const trimmedCode = row.employeeCode?.trim().toLowerCase()
@@ -115,38 +123,50 @@ export async function POST(
             : row.name
               ? byName.get(row.name.trim().toLowerCase())
               : undefined
-          if (!matched) {
+          if (!matched || seenUserIds.has(matched.id)) {
             skipped += 1
             continue
           }
+          seenUserIds.add(matched.id)
 
           const existing = await tx.payrollCalculation.findUnique({
             where: { userId_payrollPeriodId: { userId: matched.id, payrollPeriodId: period.id } },
           })
 
-          const matchedRule = matched.positionId
-            ? salaryRules.find((r) => r.positionId === matched.positionId)
-            : undefined
+          const matchedRule =
+            salaryRules.find((r) => r.positionId === matched.positionId) ??
+            salaryRules.find((r) => !r.positionId)
 
-          const effectiveDays = row.effectiveDays ?? existing?.effectiveDays ?? 0
+          const effectiveDays = row.effectiveDays ?? existing?.effectiveDays ?? 26
           const presentDays = row.presentDays ?? existing?.presentDays ?? 0
           const alphaDays = row.alphaDays ?? existing?.alphaDays ?? 0
-          const baseSalary = row.baseSalary ?? Number(existing?.baseSalary ?? 0)
+          const baseSalary =
+            row.baseSalary ??
+            (existing
+              ? Number(existing.baseSalary)
+              : matchedRule
+                ? Number(matchedRule.baseSalary)
+                : 0)
           const positionAllowance = existing
             ? Number(existing.positionAllowance)
             : matchedRule
               ? Number(matchedRule.positionAllowance)
               : 0
           const earningsAmount = row.earningsAmount ?? Number(existing?.earningsAmount ?? 0)
-          const overtimeEarnings = row.overtimeEarnings ?? Number(existing?.overtimeEarnings ?? 0)
-          const totalDeductions = row.totalDeductions ?? Number(existing?.totalDeductions ?? 0)
+          const overtimeEarnings =
+            row.overtimeEarnings ??
+            (existing ? Number(existing.overtimeEarnings) : overtimeAdjByUser.get(matched.id) ?? 0)
+          const totalDeductions =
+            row.totalDeductions ??
+            (existing ? Number(existing.totalDeductions) : deductionAdjByUser.get(matched.id) ?? 0)
           const bonusAmount = existing
             ? Number(existing.bonusAmount)
             : bonusSumByUser.get(matched.id) ?? 0
 
-          const divisor = Math.max(1, effectiveDays)
           const alphaDeduction =
-            alphaDays > 0 && baseSalary > 0 ? Math.round((baseSalary / divisor) * alphaDays) : 0
+            effectiveDays > 0 && alphaDays > 0 && baseSalary > 0
+              ? Math.round((baseSalary / effectiveDays) * alphaDays)
+              : 0
           const grossSalary =
             baseSalary + positionAllowance + earningsAmount + overtimeEarnings + bonusAmount
           const netPay = Math.max(0, grossSalary - alphaDeduction - totalDeductions)
@@ -210,6 +230,9 @@ export async function POST(
 
     return NextResponse.json({ importedCount, skippedCount })
   } catch (err) {
+    if (err instanceof Error && err.message === 'SITE_NOT_FOUND') {
+      return NextResponse.json({ error: 'Site not found' }, { status: 404 })
+    }
     if (err instanceof Error && err.message === 'LOCKED') {
       return NextResponse.json(
         { error: 'Periode sudah Finalized & Locked. Import Excel diblokir.' },

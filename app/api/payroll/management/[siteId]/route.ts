@@ -6,6 +6,7 @@ import {
   buildSiteValidationIssues,
   computePeriodWindow,
   ensureSitePeriod,
+  isValidMonthKey,
   normalizeCutoffDay,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
@@ -28,7 +29,7 @@ export async function GET(
 
   const { siteId } = await context.params
   const monthKey = req.nextUrl.searchParams.get('month')
-  if (monthKey && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+  if (monthKey && !isValidMonthKey(monthKey)) {
     return NextResponse.json({ error: 'Invalid month parameter' }, { status: 400 })
   }
 

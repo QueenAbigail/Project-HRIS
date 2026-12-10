@@ -7,10 +7,11 @@ import {
   buildSiteValidationIssues,
   computePeriodWindow,
   ensureSitePeriod,
+  isValidMonthKey,
 } from '@/lib/payroll-engine'
 
 const lockSchema = z.object({
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
 })
 
 export async function POST(
@@ -74,11 +75,17 @@ export async function POST(
       if (!freshPeriod || freshPeriod.id !== period.id) {
         return { status: 'cutoff_changed' as const }
       }
-      if (freshPeriod.lockedAt) {
+
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${freshPeriod.id} FOR UPDATE`
+      const lockedCheck = await tx.payrollPeriod.findUnique({
+        where: { id: freshPeriod.id },
+        select: { lockedAt: true, notes: true },
+      })
+      if (!lockedCheck || lockedCheck.lockedAt) {
         return { status: 'already_locked' as const }
       }
 
-      const freshIssues = await buildSiteValidationIssues(freshSite.id, freshWindow, freshPeriod.notes)
+      const freshIssues = await buildSiteValidationIssues(freshSite.id, freshWindow, lockedCheck.notes, tx)
       const freshUnacknowledged = freshIssues.filter((i) => !i.acknowledged)
       if (freshUnacknowledged.length > 0) {
         return { status: 'unacknowledged' as const, issues: freshUnacknowledged }

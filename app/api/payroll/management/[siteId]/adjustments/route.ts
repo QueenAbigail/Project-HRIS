@@ -6,12 +6,13 @@ import { canManagePayroll } from '@/lib/authorization'
 import {
   computePeriodWindow,
   ensureSitePeriod,
+  isValidMonthKey,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
 
 const addAdjustmentSchema = z.object({
   userId: z.string().min(1),
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
   category: z.enum(['bonus', 'overtime', 'deduction']),
   amount: z.number().positive(),
   reason: z.string().trim().min(1).max(300),
@@ -114,15 +115,16 @@ export async function POST(
         })
       }
 
-      return created
-    })
+      await syncSitePayrollCalculations({
+        siteId,
+        monthKey: window.monthKey,
+        actorId: user.id,
+        actorName: user.name,
+        tx,
+      })
 
-    await syncSitePayrollCalculations({
-      siteId,
-      monthKey: window.monthKey,
-      actorId: user.id,
-      actorName: user.name,
-    })
+      return created
+    }, { timeout: 30000 })
 
     return NextResponse.json({ adjustment: bonus }, { status: 201 })
   } catch (err) {
@@ -220,15 +222,16 @@ export async function DELETE(
           summary: `Menghapus adjustment ${bonus.notes ?? 'bonus'} milik ${emp?.name ?? 'Karyawan'} (${bonus.reason}).`,
         },
       })
-    })
 
-    const targetMonthKey = `${bonus.payrollPeriod.month.getUTCFullYear()}-${String(bonus.payrollPeriod.month.getUTCMonth() + 1).padStart(2, '0')}`
-    await syncSitePayrollCalculations({
-      siteId,
-      monthKey: targetMonthKey,
-      actorId: user.id,
-      actorName: user.name,
-    })
+      const targetMonthKey = `${bonus.payrollPeriod.month.getUTCFullYear()}-${String(bonus.payrollPeriod.month.getUTCMonth() + 1).padStart(2, '0')}`
+      await syncSitePayrollCalculations({
+        siteId,
+        monthKey: targetMonthKey,
+        actorId: user.id,
+        actorName: user.name,
+        tx,
+      })
+    }, { timeout: 30000 })
 
     return NextResponse.json({ ok: true })
   } catch (err) {

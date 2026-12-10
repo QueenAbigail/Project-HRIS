@@ -1,4 +1,11 @@
+import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+
+export function isValidMonthKey(val: string): boolean {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(val)) return false
+  const year = Number(val.slice(0, 4))
+  return year >= 2000 && year <= 2100
+}
 
 export type CutoffOption = '15' | '20' | '25' | 'end_of_month'
 
@@ -195,8 +202,12 @@ function computeTieredOvertime(
   return Math.round(amount)
 }
 
-export async function ensureSitePeriod(siteId: string, window: PeriodWindow) {
-  return prisma.payrollPeriod.upsert({
+export async function ensureSitePeriod(
+  siteId: string,
+  window: PeriodWindow,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+) {
+  return db.payrollPeriod.upsert({
     where: { siteId_month: { siteId, month: window.monthDate } },
     create: {
       siteId,
@@ -215,36 +226,45 @@ export async function syncSitePayrollCalculations(options: {
   actorId?: string | null
   actorName?: string | null
   forceOverwriteEdited?: boolean
+  tx?: Prisma.TransactionClient
 }) {
-  const site = await prisma.site.findUnique({
-    where: { id: options.siteId },
-    select: { id: true, name: true, code: true, cutoffDay: true },
-  })
-  if (!site) throw new Error('Site not found')
+  const runInTx = async (tx: Prisma.TransactionClient) => {
+    await tx.$executeRaw`SELECT id FROM sites WHERE id = ${options.siteId} FOR UPDATE`
 
-  const window = computePeriodWindow(site.cutoffDay, { monthKey: options.monthKey })
-  const period = await ensureSitePeriod(site.id, window)
+    const site = await tx.site.findUnique({
+      where: { id: options.siteId },
+      select: { id: true, name: true, code: true, cutoffDay: true },
+    })
+    if (!site) throw new Error('Site not found')
 
-  if (period.lockedAt) {
-    throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
-  }
+    const window = computePeriodWindow(site.cutoffDay, { monthKey: options.monthKey })
+    const period = await ensureSitePeriod(site.id, window, tx)
 
-  const [
-    employees,
-    schedules,
-    attendances,
-    leaves,
-    bkoAssignments,
-    shiftSwaps,
-    holidays,
-    salaryRules,
-    earningAssignments,
-    deductionAssignments,
-    overtimeRules,
-    bonuses,
-    existingCalcs,
-  ] = await Promise.all([
-    prisma.user.findMany({
+    await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
+    const freshPeriod = await tx.payrollPeriod.findUnique({
+      where: { id: period.id },
+      select: { lockedAt: true },
+    })
+    if (!freshPeriod || freshPeriod.lockedAt) {
+      throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
+    }
+
+    const [
+      employees,
+      schedules,
+      attendances,
+      leaves,
+      bkoAssignments,
+      shiftSwaps,
+      holidays,
+      salaryRules,
+      earningAssignments,
+      deductionAssignments,
+      overtimeRules,
+      bonuses,
+      existingCalcs,
+    ] = await Promise.all([
+      tx.user.findMany({
       where: { siteId: site.id, status: 'ACTIVE' },
       select: {
         id: true,
@@ -256,21 +276,21 @@ export async function syncSitePayrollCalculations(options: {
       },
       orderBy: { name: 'asc' },
     }),
-    prisma.schedule.findMany({
+    tx.schedule.findMany({
       where: {
         employee: { siteId: site.id },
         scheduleDate: { gte: window.startDate, lte: window.endDate },
       },
       include: { shift: { select: { code: true, name: true, startTime: true, endTime: true } } },
     }),
-    prisma.attendance.findMany({
+    tx.attendance.findMany({
       where: {
         user: { siteId: site.id },
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { userId: true, date: true, status: true, actualCheckIn: true },
     }),
-    prisma.leave.findMany({
+    tx.leave.findMany({
       where: {
         user: { siteId: site.id },
         status: 'Approved',
@@ -279,7 +299,7 @@ export async function syncSitePayrollCalculations(options: {
       },
       select: { userId: true, startDate: true, endDate: true, leaveType: true },
     }),
-    prisma.bkoAssignment.findMany({
+    tx.bkoAssignment.findMany({
       where: {
         status: 'Aktif',
         substitute: { siteId: site.id },
@@ -293,7 +313,7 @@ export async function syncSitePayrollCalculations(options: {
         leave: { select: { startDate: true, endDate: true, workingDaysCount: true } },
       },
     }),
-    prisma.shiftSwap.findMany({
+    tx.shiftSwap.findMany({
       where: {
         siteId: site.id,
         status: 'Approved',
@@ -301,14 +321,14 @@ export async function syncSitePayrollCalculations(options: {
       },
       select: { employeeFromId: true, employeeToId: true, swapDate: true },
     }),
-    prisma.payrollNationalHoliday.findMany({
+    tx.payrollNationalHoliday.findMany({
       where: {
         isActive: true,
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { date: true, name: true },
     }),
-    prisma.salaryRule.findMany({
+    tx.salaryRule.findMany({
       where: {
         siteId: site.id,
         status: 'active',
@@ -317,25 +337,25 @@ export async function syncSitePayrollCalculations(options: {
       },
       orderBy: { effectiveDate: 'desc' },
     }),
-    prisma.payrollEarningAssignment.findMany({
+    tx.payrollEarningAssignment.findMany({
       where: { siteId: site.id },
       include: { earningRule: true },
     }),
-    prisma.deductionRuleSiteAssignment.findMany({
+    tx.deductionRuleSiteAssignment.findMany({
       where: { siteId: site.id },
       include: { deductionRule: true },
     }),
-    prisma.overtimeRule.findMany({
+    tx.overtimeRule.findMany({
       where: { status: 'active' },
       orderBy: [{ type: 'asc' }, { hour: 'asc' }],
     }),
-    prisma.payrollBonus.findMany({
+    tx.payrollBonus.findMany({
       where: {
         payrollPeriodId: period.id,
         status: { in: ['approved', 'included_in_payroll'] },
       },
     }),
-    prisma.payrollCalculation.findMany({
+    tx.payrollCalculation.findMany({
       where: { payrollPeriodId: period.id },
     }),
   ])
@@ -719,100 +739,84 @@ export async function syncSitePayrollCalculations(options: {
     syncedCount += 1
   }
 
-  await prisma.$transaction(
-    async (tx) => {
-      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
+    const activeUserIds = employees.map((e) => e.id)
+    await tx.payrollCalculation.deleteMany({
+      where: {
+        payrollPeriodId: period.id,
+        source: 'auto',
+        userId: { notIn: activeUserIds },
+      },
+    })
 
-      const claimed = await tx.payrollPeriod.updateMany({
-        where: { id: period.id, lockedAt: null },
-        data: { updatedAt: new Date() },
-      })
-      if (claimed.count === 0) {
-        throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
-      }
+    let txSyncedCount = 0
+    const txSkippedProtectedCount = skippedProtectedCount
 
-      const activeUserIds = employees.map((e) => e.id)
-      await tx.payrollCalculation.deleteMany({
-        where: {
+    for (const item of pendingUpserts) {
+      await tx.payrollCalculation.upsert({
+        where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
+        create: {
+          userId: item.userId,
           payrollPeriodId: period.id,
-          source: 'auto',
-          userId: { notIn: activeUserIds },
+          ...item.payload,
         },
+        update: item.payload,
       })
+      txSyncedCount += 1
+    }
 
-      let txSyncedCount = 0
-      let txSkippedProtectedCount = skippedProtectedCount
+    await tx.payrollAuditLog.create({
+      data: {
+        payrollPeriodId: period.id,
+        siteId: site.id,
+        actorId: options.actorId ?? null,
+        actorName: options.actorName ?? 'System',
+        action: 'SYNC_AUTO',
+        summary: `Sync App ${site.code} (${window.monthLabel}): ${txSyncedCount} karyawan dihitung ulang${txSkippedProtectedCount > 0 ? `, ${txSkippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
+        details: { syncedCount: txSyncedCount, skippedProtectedCount: txSkippedProtectedCount, monthKey: window.monthKey },
+      },
+    })
 
-      for (const item of pendingUpserts) {
-        if (!options.forceOverwriteEdited) {
-          const current = await tx.payrollCalculation.findUnique({
-            where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
-            select: { source: true },
-          })
-          if (current && (current.source === 'edited' || current.source === 'excel')) {
-            txSkippedProtectedCount += 1
-            continue
-          }
-        }
-        await tx.payrollCalculation.upsert({
-          where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
-          create: {
-            userId: item.userId,
-            payrollPeriodId: period.id,
-            ...item.payload,
-          },
-          update: item.payload,
-        })
-        txSyncedCount += 1
-      }
+    return {
+      period,
+      window,
+      syncedCount: txSyncedCount,
+      skippedProtectedCount: txSkippedProtectedCount,
+    }
+  }
 
-      syncedCount = txSyncedCount
-      skippedProtectedCount = txSkippedProtectedCount
-
-      await tx.payrollAuditLog.create({
-        data: {
-          payrollPeriodId: period.id,
-          siteId: site.id,
-          actorId: options.actorId ?? null,
-          actorName: options.actorName ?? 'System',
-          action: 'SYNC_AUTO',
-          summary: `Sync App ${site.code} (${window.monthLabel}): ${txSyncedCount} karyawan dihitung ulang${txSkippedProtectedCount > 0 ? `, ${txSkippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
-          details: { syncedCount: txSyncedCount, skippedProtectedCount: txSkippedProtectedCount, monthKey: window.monthKey },
-        },
-      })
-    },
-    { timeout: 30000 },
-  )
-
-  return { period, window, syncedCount, skippedProtectedCount }
+  if (options.tx) {
+    return runInTx(options.tx)
+  }
+  return prisma.$transaction(runInTx, { timeout: 30000 })
 }
 
 export async function buildSiteValidationIssues(
   siteId: string,
   window: PeriodWindow,
   periodNotes: string | null | undefined,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<SiteValidationIssue[]> {
   const [employees, schedules, attendances, salaryRules, calculations] = await Promise.all([
-    prisma.user.findMany({
+    db.user.findMany({
       where: { siteId, status: 'ACTIVE' },
       select: { id: true, name: true, positionId: true, joinDate: true },
       orderBy: { name: 'asc' },
     }),
-    prisma.schedule.findMany({
+    db.schedule.findMany({
       where: {
         employee: { siteId },
         scheduleDate: { gte: window.startDate, lte: window.endDate },
       },
       select: { employeeId: true, scheduleDate: true, shift: { select: { code: true, name: true } } },
     }),
-    prisma.attendance.findMany({
+    db.attendance.findMany({
       where: {
         user: { siteId },
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { date: true },
     }),
-    prisma.salaryRule.findMany({
+    db.salaryRule.findMany({
       where: {
         siteId,
         status: 'active',
@@ -821,7 +825,7 @@ export async function buildSiteValidationIssues(
       },
       select: { positionId: true },
     }),
-    prisma.payrollCalculation.findMany({
+    db.payrollCalculation.findMany({
       where: {
         payrollPeriod: { siteId, month: window.monthDate },
       },

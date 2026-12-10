@@ -3,10 +3,10 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, ensureSitePeriod } from '@/lib/payroll-engine'
+import { computePeriodWindow, ensureSitePeriod, isValidMonthKey } from '@/lib/payroll-engine'
 
 const editEmployeeSchema = z.object({
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
   effectiveDays: z.number().int().min(0).max(31),
   presentDays: z.number().int().min(0).max(31),
   alphaDays: z.number().int().min(0).max(31),
@@ -35,27 +35,26 @@ export async function PATCH(
   }
 
   try {
-    const [site, targetEmp] = await Promise.all([
-      prisma.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
-      prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, siteId: true } }),
-    ])
-    if (!site || !targetEmp || targetEmp.siteId !== siteId) {
-      return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
-    }
-
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
-    const period = await ensureSitePeriod(site.id, window)
-    if (period.lockedAt) {
-      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
-    }
-
-    const divisor = Math.max(1, parsed.data.effectiveDays)
     const alphaDeduction =
-      parsed.data.alphaDays > 0 && parsed.data.baseSalary > 0
-        ? Math.round((parsed.data.baseSalary / divisor) * parsed.data.alphaDays)
+      parsed.data.effectiveDays > 0 && parsed.data.alphaDays > 0 && parsed.data.baseSalary > 0
+        ? Math.round((parsed.data.baseSalary / parsed.data.effectiveDays) * parsed.data.alphaDays)
         : 0
 
     const updated = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
+      const [site, targetEmp] = await Promise.all([
+        tx.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
+        tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, siteId: true } }),
+      ])
+      if (!site || !targetEmp || targetEmp.siteId !== siteId) {
+        throw new Error('NOT_FOUND')
+      }
+
+      const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+      const period = await ensureSitePeriod(site.id, window, tx)
+
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
       const claimed = await tx.payrollPeriod.updateMany({
         where: { id: period.id, lockedAt: null },
         data: { updatedAt: new Date() },
@@ -68,7 +67,23 @@ export async function PATCH(
         where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
       })
 
-      const bonusAmount = existing ? Number(existing.bonusAmount) : 0
+      let bonusAmount = existing ? Number(existing.bonusAmount) : 0
+      if (!existing) {
+        const approvedBonuses = await tx.payrollBonus.findMany({
+          where: {
+            payrollPeriodId: period.id,
+            userId,
+            status: { in: ['approved', 'included_in_payroll'] },
+          },
+        })
+        bonusAmount = approvedBonuses
+          .filter((b) => {
+            const cat = (b.notes ?? 'bonus').toLowerCase()
+            return cat !== 'overtime' && cat !== 'deduction'
+          })
+          .reduce((acc, b) => acc + Number(b.amount), 0)
+      }
+
       const grossSalary =
         parsed.data.baseSalary +
         parsed.data.positionAllowance +
@@ -133,6 +148,9 @@ export async function PATCH(
 
     return NextResponse.json({ calculation: updated })
   } catch (err) {
+    if (err instanceof Error && err.message === 'NOT_FOUND') {
+      return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
+    }
     if (err instanceof Error && err.message === 'LOCKED') {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }

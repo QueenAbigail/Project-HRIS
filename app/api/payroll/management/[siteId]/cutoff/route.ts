@@ -6,12 +6,13 @@ import { canManagePayroll } from '@/lib/authorization'
 import {
   computePeriodWindow,
   formatCutoffLabel,
+  isValidMonthKey,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
 
 const cutoffSchema = z.object({
   cutoffDay: z.enum(['15', '20', '25', 'end_of_month']),
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
 })
 
 export async function PATCH(
@@ -31,75 +32,87 @@ export async function PATCH(
   }
 
   try {
-    const site = await prisma.site.findUnique({
-      where: { id: siteId },
-      select: { id: true, code: true, cutoffDay: true },
-    })
-    if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
+    const result = await prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
 
-    const currentWindow = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
-    const window = computePeriodWindow(parsed.data.cutoffDay, { monthKey: parsed.data.monthKey })
-
-    const result = await prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
-
-      const lockedPeriod = await tx.payrollPeriod.findFirst({
-        where: {
-          siteId,
-          lockedAt: { not: null },
-          month: { in: [currentWindow.monthDate, window.monthDate] },
-        },
-        select: { id: true },
-      })
-      if (lockedPeriod) {
-        throw new Error('LOCKED')
-      }
-
-      const period = await tx.payrollPeriod.findUnique({
-        where: { siteId_month: { siteId, month: window.monthDate } },
-        select: { id: true, lockedAt: true },
-      })
-      if (period) {
-        const claimed = await tx.payrollPeriod.updateMany({
-          where: { id: period.id, lockedAt: null },
-          data: { startDate: window.startDate, endDate: window.endDate },
+        const site = await tx.site.findUnique({
+          where: { id: siteId },
+          select: { id: true, code: true, cutoffDay: true },
         })
-        if (claimed.count === 0) {
-          throw new Error('LOCKED')
+        if (!site) throw new Error('SITE_NOT_FOUND')
+
+        const currentWindow = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+        const window = computePeriodWindow(parsed.data.cutoffDay, { monthKey: parsed.data.monthKey })
+
+        const lockedAnyPeriod = await tx.payrollPeriod.findFirst({
+          where: { siteId, lockedAt: { not: null } },
+          select: { id: true },
+        })
+        if (lockedAnyPeriod && site.cutoffDay !== parsed.data.cutoffDay) {
+          throw new Error('LOCKED_HISTORICAL')
         }
-      }
 
-      const updated = await tx.site.update({
-        where: { id: siteId },
-        data: { cutoffDay: parsed.data.cutoffDay },
-        select: { id: true, cutoffDay: true },
-      })
+        const unlockedPeriods = await tx.payrollPeriod.findMany({
+          where: { siteId, lockedAt: null },
+          select: { id: true, month: true },
+        })
+        for (const p of unlockedPeriods) {
+          const pMonthKey = `${p.month.getUTCFullYear()}-${String(p.month.getUTCMonth() + 1).padStart(2, '0')}`
+          const pWin = computePeriodWindow(parsed.data.cutoffDay, { monthKey: pMonthKey })
+          await tx.payrollPeriod.update({
+            where: { id: p.id },
+            data: { startDate: pWin.startDate, endDate: pWin.endDate },
+          })
+        }
 
-      await tx.payrollAuditLog.create({
-        data: {
-          payrollPeriodId: period?.id ?? null,
-          siteId,
-          actorId: user.id,
-          actorName: user.name,
-          action: 'SET_CUTOFF',
-          summary: `Cut-off ${site.code} diubah menjadi ${formatCutoffLabel(parsed.data.cutoffDay)} (${window.cutoffRangeLabel}).`,
-        },
-      })
+        const updated = await tx.site.update({
+          where: { id: siteId },
+          data: { cutoffDay: parsed.data.cutoffDay },
+          select: { id: true, cutoffDay: true },
+        })
 
-      return { updated, hasUnlockedPeriod: Boolean(period) }
-    })
+        const targetPeriod = unlockedPeriods.find(
+          (p) => p.month.getTime() === window.monthDate.getTime(),
+        )
 
-    if (result.hasUnlockedPeriod) {
-      await syncSitePayrollCalculations({
-        siteId,
-        monthKey: window.monthKey,
-        actorId: user.id,
-        actorName: user.name,
-      })
-    }
+        await tx.payrollAuditLog.create({
+          data: {
+            payrollPeriodId: targetPeriod?.id ?? null,
+            siteId,
+            actorId: user.id,
+            actorName: user.name,
+            action: 'SET_CUTOFF',
+            summary: `Cut-off ${site.code} diubah menjadi ${formatCutoffLabel(parsed.data.cutoffDay)} (${window.cutoffRangeLabel}).`,
+          },
+        })
 
-    return NextResponse.json({ site: result.updated, window })
+        if (targetPeriod) {
+          await syncSitePayrollCalculations({
+            siteId,
+            monthKey: window.monthKey,
+            actorId: user.id,
+            actorName: user.name,
+            tx,
+          })
+        }
+
+        return { updated, window }
+      },
+      { timeout: 30000 },
+    )
+
+    return NextResponse.json({ site: result.updated, window: result.window })
   } catch (err) {
+    if (err instanceof Error && err.message === 'SITE_NOT_FOUND') {
+      return NextResponse.json({ error: 'Site not found' }, { status: 404 })
+    }
+    if (err instanceof Error && err.message === 'LOCKED_HISTORICAL') {
+      return NextResponse.json(
+        { error: 'Site sudah memiliki periode Finalized & Locked. Cut-off site tidak dapat diubah.' },
+        { status: 409 },
+      )
+    }
     if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json(
         { error: 'Periode sudah Finalized & Locked. Cut-off tidak dapat diubah.' },
