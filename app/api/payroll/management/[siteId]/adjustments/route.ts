@@ -81,6 +81,39 @@ export async function POST(
         },
       })
 
+      const existingCalc = await tx.payrollCalculation.findUnique({
+        where: { userId_payrollPeriodId: { userId: targetEmp.id, payrollPeriodId: period.id } },
+      })
+      if (existingCalc && (existingCalc.source === 'edited' || existingCalc.source === 'excel')) {
+        const cat = parsed.data.category
+        const bonusDelta = cat === 'bonus' ? parsed.data.amount : 0
+        const otDelta = cat === 'overtime' ? parsed.data.amount : 0
+        const dedDelta = cat === 'deduction' ? parsed.data.amount : 0
+        const newBonusAmount = Number(existingCalc.bonusAmount) + bonusDelta
+        const newOvertimeEarnings = Number(existingCalc.overtimeEarnings) + otDelta
+        const newTotalDeductions = Number(existingCalc.totalDeductions) + dedDelta
+        const newGross =
+          Number(existingCalc.baseSalary) +
+          Number(existingCalc.positionAllowance) +
+          Number(existingCalc.earningsAmount) +
+          newOvertimeEarnings +
+          newBonusAmount
+        const newNet = Math.max(
+          0,
+          newGross - Number(existingCalc.alphaDeduction) - newTotalDeductions,
+        )
+        await tx.payrollCalculation.update({
+          where: { id: existingCalc.id },
+          data: {
+            bonusAmount: newBonusAmount,
+            overtimeEarnings: newOvertimeEarnings,
+            totalDeductions: newTotalDeductions,
+            grossSalary: newGross,
+            netPay: newNet,
+          },
+        })
+      }
+
       return created
     })
 
@@ -137,6 +170,45 @@ export async function DELETE(
       if (claimed.count === 0) throw new Error('LOCKED')
 
       await tx.payrollBonus.delete({ where: { id } })
+
+      const existingCalc = await tx.payrollCalculation.findUnique({
+        where: { userId_payrollPeriodId: { userId: bonus.userId, payrollPeriodId: bonus.payrollPeriodId } },
+      })
+      if (
+        existingCalc &&
+        (existingCalc.source === 'edited' || existingCalc.source === 'excel') &&
+        (bonus.status === 'approved' || bonus.status === 'included_in_payroll')
+      ) {
+        const cat = (bonus.notes ?? 'bonus').toLowerCase()
+        const amt = Number(bonus.amount)
+        const bonusDelta = cat !== 'overtime' && cat !== 'deduction' ? amt : 0
+        const otDelta = cat === 'overtime' ? amt : 0
+        const dedDelta = cat === 'deduction' ? amt : 0
+        const newBonusAmount = Math.max(0, Number(existingCalc.bonusAmount) - bonusDelta)
+        const newOvertimeEarnings = Math.max(0, Number(existingCalc.overtimeEarnings) - otDelta)
+        const newTotalDeductions = Math.max(0, Number(existingCalc.totalDeductions) - dedDelta)
+        const newGross =
+          Number(existingCalc.baseSalary) +
+          Number(existingCalc.positionAllowance) +
+          Number(existingCalc.earningsAmount) +
+          newOvertimeEarnings +
+          newBonusAmount
+        const newNet = Math.max(
+          0,
+          newGross - Number(existingCalc.alphaDeduction) - newTotalDeductions,
+        )
+        await tx.payrollCalculation.update({
+          where: { id: existingCalc.id },
+          data: {
+            bonusAmount: newBonusAmount,
+            overtimeEarnings: newOvertimeEarnings,
+            totalDeductions: newTotalDeductions,
+            grossSalary: newGross,
+            netPay: newNet,
+          },
+        })
+      }
+
       await tx.payrollAuditLog.create({
         data: {
           payrollPeriodId: bonus.payrollPeriodId,

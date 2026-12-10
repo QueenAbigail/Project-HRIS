@@ -326,7 +326,10 @@ export async function syncSitePayrollCalculations(options: {
       orderBy: [{ type: 'asc' }, { hour: 'asc' }],
     }),
     prisma.payrollBonus.findMany({
-      where: { payrollPeriodId: period.id, status: { not: 'rejected' } },
+      where: {
+        payrollPeriodId: period.id,
+        status: { in: ['approved', 'included_in_payroll'] },
+      },
     }),
     prisma.payrollCalculation.findMany({
       where: { payrollPeriodId: period.id },
@@ -722,7 +725,20 @@ export async function syncSitePayrollCalculations(options: {
         throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
       }
 
+      let txSyncedCount = 0
+      let txSkippedProtectedCount = skippedProtectedCount
+
       for (const item of pendingUpserts) {
+        if (!options.forceOverwriteEdited) {
+          const current = await tx.payrollCalculation.findUnique({
+            where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
+            select: { source: true },
+          })
+          if (current && (current.source === 'edited' || current.source === 'excel')) {
+            txSkippedProtectedCount += 1
+            continue
+          }
+        }
         await tx.payrollCalculation.upsert({
           where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
           create: {
@@ -732,7 +748,11 @@ export async function syncSitePayrollCalculations(options: {
           },
           update: item.payload,
         })
+        txSyncedCount += 1
       }
+
+      syncedCount = txSyncedCount
+      skippedProtectedCount = txSkippedProtectedCount
 
       await tx.payrollAuditLog.create({
         data: {
@@ -741,8 +761,8 @@ export async function syncSitePayrollCalculations(options: {
           actorId: options.actorId ?? null,
           actorName: options.actorName ?? 'System',
           action: 'SYNC_AUTO',
-          summary: `Sync App ${site.code} (${window.monthLabel}): ${syncedCount} karyawan dihitung ulang${skippedProtectedCount > 0 ? `, ${skippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
-          details: { syncedCount, skippedProtectedCount, monthKey: window.monthKey },
+          summary: `Sync App ${site.code} (${window.monthLabel}): ${txSyncedCount} karyawan dihitung ulang${txSkippedProtectedCount > 0 ? `, ${txSkippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
+          details: { syncedCount: txSyncedCount, skippedProtectedCount: txSkippedProtectedCount, monthKey: window.monthKey },
         },
       })
     },

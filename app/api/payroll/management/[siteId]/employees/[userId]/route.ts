@@ -6,7 +6,7 @@ import { canManagePayroll } from '@/lib/authorization'
 import { computePeriodWindow, ensureSitePeriod } from '@/lib/payroll-engine'
 
 const editEmployeeSchema = z.object({
-  monthKey: z.string().optional(),
+  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   effectiveDays: z.number().int().min(0).max(31),
   presentDays: z.number().int().min(0).max(31),
   alphaDays: z.number().int().min(0).max(31),
@@ -49,24 +49,11 @@ export async function PATCH(
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }
 
-    const existing = await prisma.payrollCalculation.findUnique({
-      where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
-    })
-
     const divisor = Math.max(1, parsed.data.effectiveDays)
     const alphaDeduction =
       parsed.data.alphaDays > 0 && parsed.data.baseSalary > 0
         ? Math.round((parsed.data.baseSalary / divisor) * parsed.data.alphaDays)
         : 0
-
-    const bonusAmount = existing ? Number(existing.bonusAmount) : 0
-    const grossSalary =
-      parsed.data.baseSalary +
-      parsed.data.positionAllowance +
-      parsed.data.earningsAmount +
-      parsed.data.overtimeEarnings +
-      bonusAmount
-    const netPay = Math.max(0, grossSalary - alphaDeduction - parsed.data.totalDeductions)
 
     const updated = await prisma.$transaction(async (tx) => {
       const claimed = await tx.payrollPeriod.updateMany({
@@ -76,6 +63,19 @@ export async function PATCH(
       if (claimed.count === 0) {
         throw new Error('LOCKED')
       }
+
+      const existing = await tx.payrollCalculation.findUnique({
+        where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
+      })
+
+      const bonusAmount = existing ? Number(existing.bonusAmount) : 0
+      const grossSalary =
+        parsed.data.baseSalary +
+        parsed.data.positionAllowance +
+        parsed.data.earningsAmount +
+        parsed.data.overtimeEarnings +
+        bonusAmount
+      const netPay = Math.max(0, grossSalary - alphaDeduction - parsed.data.totalDeductions)
 
       const calc = await tx.payrollCalculation.upsert({
         where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },

@@ -66,7 +66,10 @@ export async function POST(
         orderBy: { effectiveDate: 'desc' },
       }),
       prisma.payrollBonus.findMany({
-        where: { payrollPeriodId: period.id, status: { not: 'rejected' } },
+        where: {
+          payrollPeriodId: period.id,
+          status: { in: ['approved', 'included_in_payroll'] },
+        },
       }),
     ])
 
@@ -106,9 +109,12 @@ export async function POST(
         let skipped = 0
 
         for (const row of parsed.data.rows) {
-          const matched =
-            (row.employeeCode ? byCode.get(row.employeeCode.trim().toLowerCase()) : undefined) ??
-            (row.name ? byName.get(row.name.trim().toLowerCase()) : undefined)
+          const trimmedCode = row.employeeCode?.trim().toLowerCase()
+          const matched = trimmedCode
+            ? byCode.get(trimmedCode)
+            : row.name
+              ? byName.get(row.name.trim().toLowerCase())
+              : undefined
           if (!matched) {
             skipped += 1
             continue

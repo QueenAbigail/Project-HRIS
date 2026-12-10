@@ -43,7 +43,7 @@ export async function POST(
       await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
 
       const lockedPeriod = await tx.payrollPeriod.findFirst({
-        where: { siteId, lockedAt: { not: null } },
+        where: { siteId, month: window.monthDate, lockedAt: { not: null } },
         select: { id: true },
       })
       if (lockedPeriod) {
@@ -54,6 +54,13 @@ export async function POST(
         where: { siteId_month: { siteId, month: window.monthDate } },
         select: { id: true },
       })
+      if (period) {
+        const claimed = await tx.payrollPeriod.updateMany({
+          where: { id: period.id, lockedAt: null },
+          data: { updatedAt: new Date() },
+        })
+        if (claimed.count === 0) throw new Error('LOCKED')
+      }
 
       if (kind === 'earning') {
         const rule = await tx.payrollEarning.findUnique({

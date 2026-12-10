@@ -23,6 +23,9 @@ export async function GET(req: NextRequest) {
   if (error) return error
 
   const monthParam = req.nextUrl.searchParams.get('month') // optional YYYY-MM
+  if (monthParam && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthParam)) {
+    return NextResponse.json({ error: 'Invalid month parameter' }, { status: 400 })
+  }
 
   try {
     const sites = await prisma.site.findMany({

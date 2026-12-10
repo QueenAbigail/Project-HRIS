@@ -41,11 +41,13 @@ export async function PATCH(
     const window = computePeriodWindow(parsed.data.cutoffDay, { monthKey: parsed.data.monthKey })
 
     const result = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
       const lockedPeriod = await tx.payrollPeriod.findFirst({
         where: {
           siteId,
           lockedAt: { not: null },
-          ...(parsed.data.monthKey ? { month: currentWindow.monthDate } : {}),
+          month: { in: [currentWindow.monthDate, window.monthDate] },
         },
         select: { id: true },
       })
@@ -53,26 +55,25 @@ export async function PATCH(
         throw new Error('LOCKED')
       }
 
+      const period = await tx.payrollPeriod.findUnique({
+        where: { siteId_month: { siteId, month: window.monthDate } },
+        select: { id: true, lockedAt: true },
+      })
+      if (period) {
+        const claimed = await tx.payrollPeriod.updateMany({
+          where: { id: period.id, lockedAt: null },
+          data: { startDate: window.startDate, endDate: window.endDate },
+        })
+        if (claimed.count === 0) {
+          throw new Error('LOCKED')
+        }
+      }
+
       const updated = await tx.site.update({
         where: { id: siteId },
         data: { cutoffDay: parsed.data.cutoffDay },
         select: { id: true, cutoffDay: true },
       })
-
-      const period = await tx.payrollPeriod.findUnique({
-        where: { siteId_month: { siteId, month: window.monthDate } },
-        select: { id: true, lockedAt: true },
-      })
-      if (period?.lockedAt) {
-        throw new Error('LOCKED')
-      }
-
-      if (period) {
-        await tx.payrollPeriod.update({
-          where: { id: period.id },
-          data: { startDate: window.startDate, endDate: window.endDate },
-        })
-      }
 
       await tx.payrollAuditLog.create({
         data: {
