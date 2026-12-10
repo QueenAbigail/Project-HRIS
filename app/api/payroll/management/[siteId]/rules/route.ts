@@ -145,7 +145,7 @@ export async function POST(
     return NextResponse.json({ ok: true })
   } catch (err) {
     if (err instanceof Error) {
-      if (err.message === 'LOCKED') {
+      if (err.message === 'LOCKED' || err.message.includes('Finalized & Locked')) {
         return NextResponse.json(
           { error: 'Periode sudah Finalized & Locked. Pengaturan rule site tidak dapat diubah.' },
           { status: 409 },

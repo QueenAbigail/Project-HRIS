@@ -11,10 +11,10 @@ import {
 
 const addAdjustmentSchema = z.object({
   userId: z.string().min(1),
+  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   category: z.enum(['bonus', 'overtime', 'deduction']),
   amount: z.number().positive(),
   reason: z.string().trim().min(1).max(300),
-  monthKey: z.string().optional(),
 })
 
 export async function POST(
@@ -126,7 +126,7 @@ export async function POST(
 
     return NextResponse.json({ adjustment: bonus }, { status: 201 })
   } catch (err) {
-    if (err instanceof Error && err.message === 'LOCKED') {
+    if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }
     console.error('[v0] Failed to add adjustment:', err)
@@ -232,7 +232,7 @@ export async function DELETE(
 
     return NextResponse.json({ ok: true })
   } catch (err) {
-    if (err instanceof Error && err.message === 'LOCKED') {
+    if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }
     console.error('[v0] Failed to delete adjustment:', err)

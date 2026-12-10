@@ -415,8 +415,10 @@ export default function SitePayrollDetailsPage({
             'totalDeductions',
           ].includes(h)
         ) {
-          const num = Number(val)
-          if (Number.isFinite(num)) obj[h] = num
+          if (val !== '') {
+            const num = Number(val)
+            if (Number.isFinite(num)) obj[h] = num
+          }
         } else if (val !== '') {
           obj[h] = val
         }

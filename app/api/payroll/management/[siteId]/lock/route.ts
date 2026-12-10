@@ -57,9 +57,35 @@ export async function POST(
     }
 
     const now = new Date()
-    const locked = await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
+      const freshSite = await tx.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, code: true, cutoffDay: true },
+      })
+      if (!freshSite) return { status: 'not_found' as const }
+
+      const freshWindow = computePeriodWindow(freshSite.cutoffDay, { monthKey: parsed.data.monthKey })
+      const freshPeriod = await tx.payrollPeriod.findUnique({
+        where: { siteId_month: { siteId: freshSite.id, month: freshWindow.monthDate } },
+        select: { id: true, lockedAt: true, notes: true },
+      })
+      if (!freshPeriod || freshPeriod.id !== period.id) {
+        return { status: 'cutoff_changed' as const }
+      }
+      if (freshPeriod.lockedAt) {
+        return { status: 'already_locked' as const }
+      }
+
+      const freshIssues = await buildSiteValidationIssues(freshSite.id, freshWindow, freshPeriod.notes)
+      const freshUnacknowledged = freshIssues.filter((i) => !i.acknowledged)
+      if (freshUnacknowledged.length > 0) {
+        return { status: 'unacknowledged' as const, issues: freshUnacknowledged }
+      }
+
       const claim = await tx.payrollPeriod.updateMany({
-        where: { id: period.id, lockedAt: null },
+        where: { id: freshPeriod.id, lockedAt: null },
         data: {
           status: 'approved',
           approvedBy: user.id,
@@ -68,10 +94,10 @@ export async function POST(
           lockedAt: now,
         },
       })
-      if (claim.count === 0) return false
+      if (claim.count === 0) return { status: 'already_locked' as const }
 
       await tx.payrollCalculation.updateMany({
-        where: { payrollPeriodId: period.id },
+        where: { payrollPeriodId: freshPeriod.id },
         data: {
           status: 'approved_for_payment',
           approvedAt: now,
@@ -79,19 +105,37 @@ export async function POST(
       })
       await tx.payrollAuditLog.create({
         data: {
-          payrollPeriodId: period.id,
-          siteId: site.id,
+          payrollPeriodId: freshPeriod.id,
+          siteId: freshSite.id,
           actorId: user.id,
           actorName: user.name,
           action: 'FINALIZE_LOCK',
-          summary: `Periode ${window.monthLabel} (${site.code}) di-Finalize & Lock oleh ${user.name}. Proteksi anti-backdate aktif.`,
+          summary: `Periode ${freshWindow.monthLabel} (${freshSite.code}) di-Finalize & Lock oleh ${user.name}. Proteksi anti-backdate aktif.`,
         },
       })
-      return true
+      return { status: 'locked' as const }
     })
 
-    if (!locked) {
+    if (outcome.status === 'not_found') {
+      return NextResponse.json({ error: 'Site not found' }, { status: 404 })
+    }
+    if (outcome.status === 'cutoff_changed') {
+      return NextResponse.json(
+        { error: 'Cut-off site berubah saat proses lock. Silakan refresh dan coba lagi.' },
+        { status: 409 },
+      )
+    }
+    if (outcome.status === 'already_locked') {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
+    if (outcome.status === 'unacknowledged') {
+      return NextResponse.json(
+        {
+          error: `Masih ada ${outcome.issues.length} item di Issues & Validation yang belum di-review/konfirmasi HR.`,
+          unacknowledgedIssues: outcome.issues,
+        },
+        { status: 409 },
+      )
     }
 
     return NextResponse.json({ locked: true, lockedAt: now.toISOString() })

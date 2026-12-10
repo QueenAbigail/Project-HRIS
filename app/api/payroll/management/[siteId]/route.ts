@@ -28,6 +28,9 @@ export async function GET(
 
   const { siteId } = await context.params
   const monthKey = req.nextUrl.searchParams.get('month')
+  if (monthKey && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+    return NextResponse.json({ error: 'Invalid month parameter' }, { status: 400 })
+  }
 
   try {
     const site = await prisma.site.findUnique({

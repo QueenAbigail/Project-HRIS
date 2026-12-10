@@ -155,17 +155,21 @@ export default function PayrollManagementPage() {
       'Status',
       'Unresolved Issues',
     ]
+    const safeCsv = (v: string) => {
+      const neutralized = /^[=+\-@\t\r]/.test(v.trimStart()) ? `'${v}` : v
+      return `"${neutralized.replace(/"/g, '""')}"`
+    }
     const rows = filteredSites.map((s) => [
-      s.siteCode,
-      `"${s.siteName.replace(/"/g, '""')}"`,
-      s.monthLabel,
-      s.cutoffRange,
+      safeCsv(s.siteCode),
+      safeCsv(s.siteName),
+      safeCsv(s.monthLabel),
+      safeCsv(s.cutoffRange),
       s.employees,
       s.grossPayroll,
       s.allowanceAmount,
       s.deductionsAmount,
       s.netPayroll,
-      s.status,
+      safeCsv(s.status),
       s.unacknowledgedIssueCount,
     ])
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n')

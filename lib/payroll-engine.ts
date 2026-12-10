@@ -78,17 +78,20 @@ export function computePeriodWindow(
   let targetYear: number
   let targetMonth: number // 0-indexed
 
-  if (options?.monthKey && /^\d{4}-\d{2}$/.test(options.monthKey)) {
+  if (options?.monthKey) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(options.monthKey)) {
+      throw new Error(`Invalid monthKey: ${options.monthKey}`)
+    }
     const [y, m] = options.monthKey.split('-').map(Number)
-    if (m < 1 || m > 12 || y < 2000 || y > 2100) {
+    if (y < 2000 || y > 2100) {
       throw new Error(`Invalid monthKey: ${options.monthKey}`)
     }
     targetYear = y
     targetMonth = m - 1
   } else {
-    targetYear = ref.getFullYear()
-    targetMonth = ref.getMonth()
-    const refDay = ref.getDate()
+    targetYear = ref.getUTCFullYear()
+    targetMonth = ref.getUTCMonth()
+    const refDay = ref.getUTCDate()
     if (cutoffDay !== 'end_of_month' && refDay > Number(cutoffDay)) {
       targetMonth += 1
       if (targetMonth > 11) {
@@ -281,6 +284,7 @@ export async function syncSitePayrollCalculations(options: {
         status: 'Aktif',
         substitute: { siteId: site.id },
         leave: {
+          status: 'Approved',
           startDate: { lte: window.endDate },
           endDate: { gte: window.startDate },
         },
@@ -717,6 +721,8 @@ export async function syncSitePayrollCalculations(options: {
 
   await prisma.$transaction(
     async (tx) => {
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
+
       const claimed = await tx.payrollPeriod.updateMany({
         where: { id: period.id, lockedAt: null },
         data: { updatedAt: new Date() },
@@ -724,6 +730,15 @@ export async function syncSitePayrollCalculations(options: {
       if (claimed.count === 0) {
         throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
       }
+
+      const activeUserIds = employees.map((e) => e.id)
+      await tx.payrollCalculation.deleteMany({
+        where: {
+          payrollPeriodId: period.id,
+          source: 'auto',
+          userId: { notIn: activeUserIds },
+        },
+      })
 
       let txSyncedCount = 0
       let txSkippedProtectedCount = skippedProtectedCount

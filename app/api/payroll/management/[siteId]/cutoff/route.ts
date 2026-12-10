@@ -100,7 +100,7 @@ export async function PATCH(
 
     return NextResponse.json({ site: result.updated, window })
   } catch (err) {
-    if (err instanceof Error && err.message === 'LOCKED') {
+    if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json(
         { error: 'Periode sudah Finalized & Locked. Cut-off tidak dapat diubah.' },
         { status: 409 },
