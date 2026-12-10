@@ -114,6 +114,7 @@ model Site {
   latitude                 Decimal?                  @db.Decimal(10, 8) // Geographic latitude coordinate
   longitude                Decimal?                  @db.Decimal(11, 8) // Geographic longitude coordinate
   timezone                 String                    @default("WIB") // Site timezone: WIB, WITA, or WIT
+  cutoffDay                String                    @default("end_of_month") // '15' | '20' | '25' | 'end_of_month'
   companyId                String?
   company                  Company?                  @relation(fields: [companyId], references: [id], onDelete: SetNull)
   users                    User[]
@@ -126,6 +127,9 @@ model Site {
   employeeShiftAssignments EmployeeShiftAssignment[]
   announcements            Announcement[]            @relation("SiteAnnouncements")
   deductionAssignments     DeductionRuleSiteAssignment[]
+  earningAssignments       PayrollEarningAssignment[]
+  payrollPeriods           PayrollPeriod[]
+  payrollAuditLogs         PayrollAuditLog[]
   salaryBases              SalaryBase[]
   payrollEarnings          PayrollEarning[]
 
@@ -196,6 +200,8 @@ model User {
   authActivityLogs         AuthActivityLog[]
   notifications            Notification[]
   payrolls                 Payroll[]
+  payrollCalculations      PayrollCalculation[]
+  payrollAuditLogs         PayrollAuditLog[]
   createdAt                DateTime                    @default(now())
   updatedAt                DateTime                    @updatedAt
   status                   EmployeeStatus              @default(ACTIVE)
@@ -328,8 +334,9 @@ model MasterData {
   category        String
   value           String
   isActive        Boolean          @default(true)
-  users           User[]           @relation("UserPosition")
-  payrollEarnings PayrollEarning[] @relation("EarningPosition")
+  users              User[]                     @relation("UserPosition")
+  payrollEarnings    PayrollEarning[]           @relation("EarningPosition")
+  earningAssignments PayrollEarningAssignment[] @relation("EarningAssignmentPosition")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -732,7 +739,7 @@ model SalaryBase {
 
   @@unique([siteId, effectiveDate])
   @@index([siteId])
-  @@map("salary_base")
+  @@map("payroll_salary_base")
 }
 
 // TABLE 1: Salary Rules - Store salary configuration by position + site
@@ -755,27 +762,28 @@ model SalaryRule {
   @@index([siteId])
   @@index([salaryBaseId])
   @@index([status])
-  @@map("salary_rules")
+  @@map("payroll_salary_rules")
 }
 
-// TABLE 1b: Payroll Earnings - Recurring client-specific earning components (e.g., Meal, Transport, Extra Fooding)
+// TABLE 1b: Payroll Earnings - Master recurring earning components (e.g., Meal, Transport, Extra Fooding)
 model PayrollEarning {
-  id              String                 @id @default(cuid())
-  companyId       String
-  company         Company                @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  id              String                     @id @default(cuid())
+  companyId       String?
+  company         Company?                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
   siteId          String?
-  site            Site?                  @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  site            Site?                      @relation(fields: [siteId], references: [id], onDelete: Cascade)
   positionId      String?
-  position        MasterData?            @relation("EarningPosition", fields: [positionId], references: [id], onDelete: SetNull)
+  position        MasterData?                @relation("EarningPosition", fields: [positionId], references: [id], onDelete: SetNull)
   name            String
   calculationType EarningCalculationType
-  amount          Decimal                @db.Decimal(15, 2)
-  isTaxable       Boolean                @default(true)
-  effectiveFrom   DateTime               @db.Date
-  effectiveTo     DateTime?              @db.Date
-  status          String                 @default("active") // active / inactive
-  createdAt       DateTime               @default(now())
-  updatedAt       DateTime               @updatedAt
+  amount          Decimal                    @db.Decimal(15, 2)
+  isTaxable       Boolean                    @default(true)
+  effectiveFrom   DateTime                   @db.Date
+  effectiveTo     DateTime?                  @db.Date
+  status          String                     @default("active") // active / inactive
+  createdAt       DateTime                   @default(now())
+  updatedAt       DateTime                   @updatedAt
+  assignments     PayrollEarningAssignment[]
 
   @@index([companyId])
   @@index([siteId])
@@ -783,6 +791,24 @@ model PayrollEarning {
   @@index([status])
   @@index([effectiveFrom])
   @@map("payroll_earnings")
+}
+
+// TABLE 1c: Assign reusable earning rules to specific sites (and optional position)
+model PayrollEarningAssignment {
+  id            String      @id @default(cuid())
+  earningRuleId String
+  siteId        String
+  positionId    String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  earningRule PayrollEarning @relation(fields: [earningRuleId], references: [id], onDelete: Cascade)
+  site        Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  position    MasterData?    @relation("EarningAssignmentPosition", fields: [positionId], references: [id], onDelete: SetNull)
+
+  @@index([siteId])
+  @@index([earningRuleId])
+  @@map("payroll_earning_assignments")
 }
 
 // TABLE 2: Overtime Rules - Store overtime multiplier configurations
@@ -799,7 +825,7 @@ model OvertimeRule {
 
   @@unique([type, hour])
   @@index([status])
-  @@map("overtime_rules")
+  @@map("payroll_overtime_rules")
 }
 
 // TABLE 3: Deduction Rules - Reusable deduction definitions
@@ -818,7 +844,7 @@ model DeductionRule {
 
   @@unique([name, type])
   @@index([status])
-  @@map("deduction_rules")
+  @@map("payroll_deduction_rules")
 }
 
 // TABLE 3b: Assign reusable deduction rules to the sites that use them
@@ -834,18 +860,22 @@ model DeductionRuleSiteAssignment {
 
   @@unique([deductionRuleId, siteId])
   @@index([siteId])
-  @@map("deduction_rule_site_assignments")
+  @@map("payroll_deduction_assignments")
 }
 
-// TABLE 4: Payroll Periods - Define payroll periods and approval workflow
+// TABLE 4: Payroll Periods - Define payroll periods and approval workflow per site
 model PayrollPeriod {
   id             String              @id @default(cuid())
+  siteId         String?
+  site           Site?               @relation(fields: [siteId], references: [id], onDelete: Cascade)
   month          DateTime            @db.Date // First day of month, e.g., 2026-07-01
   startDate      DateTime            @db.Date
   endDate        DateTime            @db.Date
   status         PayrollPeriodStatus @default(draft)
   approvedBy     String? // FK to User (admin/HRD who approved)
   approvedAt     DateTime?
+  lockedBy       String? // User ID who finalized & locked this period
+  lockedAt       DateTime?
   pdfGeneratedAt DateTime?
   notes          String?             @db.Text
   createdAt      DateTime            @default(now())
@@ -856,8 +886,10 @@ model PayrollPeriod {
   overtimeHours     PayrollOvertimeHours[]     @relation("PeriodOvertimeHours")
   deductionsApplied PayrollDeductionsApplied[] @relation("PeriodDeductionsApplied")
   bonuses           PayrollBonus[]             @relation("PeriodBonuses")
+  auditLogs         PayrollAuditLog[]          @relation("PeriodAuditLogs")
 
-  @@unique([month])
+  @@unique([siteId, month])
+  @@index([siteId])
   @@index([status])
   @@map("payroll_periods")
 }
@@ -866,23 +898,45 @@ model PayrollPeriod {
 model PayrollCalculation {
   id              String        @id @default(cuid())
   userId          String // References user ID
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   payrollPeriodId String // References payroll period
   payrollPeriod   PayrollPeriod @relation("PeriodCalculations", fields: [payrollPeriodId], references: [id], onDelete: Cascade)
+
+  // Attendance & schedule breakdown
+  effectiveDays  Int     @default(0)
+  presentDays    Int     @default(0)
+  alphaDays      Int     @default(0)
+  alphaDeduction Decimal @default(0) @db.Decimal(15, 2)
 
   // Salary components
   baseSalary        Decimal @db.Decimal(15, 2)
   positionAllowance Decimal @db.Decimal(15, 2)
+  earningsAmount    Decimal @default(0) @db.Decimal(15, 2)
   overtimeEarnings  Decimal @default(0) @db.Decimal(15, 2)
   bonusAmount       Decimal @default(0) @db.Decimal(15, 2)
+
+  // Overtime hour breakdown
+  fixedOtHours   Decimal @default(0) @db.Decimal(6, 2)
+  holidayOtHours Decimal @default(0) @db.Decimal(6, 2)
+  bkoOtHours     Decimal @default(0) @db.Decimal(6, 2)
 
   // Deductions
   totalDeductions Decimal @default(0) @db.Decimal(15, 2)
 
   // Final amounts
-  grossSalary Decimal @db.Decimal(15, 2) // base + allowance + overtime + bonus
-  netPay      Decimal @db.Decimal(15, 2) // grossSalary - totalDeductions
+  grossSalary Decimal @db.Decimal(15, 2) // base + allowance + earnings + overtime + bonus
+  netPay      Decimal @db.Decimal(15, 2) // grossSalary - alphaDeduction - totalDeductions
 
-  // Status & adjustments
+  // Frozen snapshots at calculation / lock time
+  earningsSnapshot   Json?
+  deductionsSnapshot Json?
+  overtimeSnapshot   Json?
+
+  // Edit protection & HR validation flags
+  source           String                   @default("auto") // 'auto' | 'edited' | 'excel'
+  isNewHire        Boolean                  @default(false)
+  needsHrAction    Boolean                  @default(false)
+  hrActionNote     String?
   status           PayrollCalculationStatus @default(calculated)
   adjustmentAmount Decimal?                 @db.Decimal(15, 2)
   adjustmentReason String?
@@ -996,7 +1050,44 @@ model Payroll {
   @@index([userId])
   @@index([month])
   @@index([status])
-  @@map("payrolls")
+  @@map("payroll_payslips")
+}
+
+// TABLE 9: Payroll Audit Logs - Track site payroll changes, imports, and lock actions
+model PayrollAuditLog {
+  id              String         @id @default(cuid())
+  payrollPeriodId String?
+  payrollPeriod   PayrollPeriod? @relation("PeriodAuditLogs", fields: [payrollPeriodId], references: [id], onDelete: SetNull)
+  siteId          String
+  site            Site           @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  userId          String?
+  user            User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  actorId         String?
+  actorName       String?
+  action          String
+  summary         String
+  details         Json?
+  createdAt       DateTime       @default(now())
+
+  @@index([siteId])
+  @@index([payrollPeriodId])
+  @@index([createdAt])
+  @@map("payroll_audit_logs")
+}
+
+// TABLE 10: Payroll National Holidays - Official red dates affecting National Holiday OT
+model PayrollNationalHoliday {
+  id        String   @id @default(cuid())
+  date      DateTime @unique @db.Date
+  name      String
+  year      Int
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([year])
+  @@index([isActive])
+  @@map("payroll_national_holidays")
 }
 
 // Announcement model - for managing announcements and broadcasts

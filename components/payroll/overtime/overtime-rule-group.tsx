@@ -1,83 +1,134 @@
 'use client'
 
-import { Edit2, Plus, Trash2 } from 'lucide-react'
+import { CalendarDays, Clock, Edit2, Plus, Trash2, UserCheck } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { ordinalHour } from '@/lib/overtime-rules'
-import type { OvertimeRule, overtimeTypeGroups } from './types'
+import type { OvertimeRule, OvertimeType, overtimeTypeGroups } from './types'
+
+const GROUP_ICONS: Record<OvertimeType, typeof Clock> = {
+  overtime_weekly: Clock,
+  regular_backup: UserCheck,
+  national_holiday: CalendarDays,
+}
 
 interface OvertimeRuleGroupProps {
   group: (typeof overtimeTypeGroups)[number]
   rules: OvertimeRule[]
-  onAdd: () => void
+  onAdd: (type: OvertimeType) => void
   onEdit: (rule: OvertimeRule) => void
   onDelete: (rule: OvertimeRule) => void
 }
 
-export function OvertimeRuleGroup({ group, rules, onAdd, onEdit, onDelete }: OvertimeRuleGroupProps) {
+export function OvertimeRuleGroup({
+  group,
+  rules,
+  onAdd,
+  onEdit,
+  onDelete,
+}: OvertimeRuleGroupProps) {
+  const Icon = GROUP_ICONS[group.id]
+
   return (
-    <section className="overflow-hidden rounded-lg border">
-      <div className={`flex ${group.description ? 'items-start' : 'items-center'} justify-between border-b bg-muted/30 px-6 py-4`}>
-        <div>
-          <h2 className="text-lg font-semibold">{group.name}</h2>
-          {group.description && (
-            <p className="mt-1 text-sm text-muted-foreground">{group.description}</p>
-          )}
+    <Card>
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Icon className="h-5 w-5 shrink-0 text-muted-foreground" />
+            <CardTitle>{group.name}</CardTitle>
+          </div>
+          <Badge variant="secondary" className="tabular-nums">
+            {rules.length} {rules.length === 1 ? 'Rule' : 'Rules'}
+          </Badge>
         </div>
-        <Badge variant="secondary">
-          {rules.length} rule{rules.length !== 1 ? 's' : ''}
-        </Badge>
-      </div>
+      </CardHeader>
 
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="w-24">Hour</TableHead>
-            <TableHead className="w-28">Multiplier</TableHead>
-            <TableHead>Description</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rules.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={5} className="py-6 text-center text-muted-foreground">
-                No multiplier rules configured
-              </TableCell>
-            </TableRow>
-          ) : (
-            rules.map((rule) => (
-              <TableRow key={rule.id}>
-                <TableCell className="font-medium">{ordinalHour(rule.hour)}</TableCell>
-                <TableCell className="font-semibold">{rule.multiplier}x</TableCell>
-                <TableCell className="text-muted-foreground">{rule.description}</TableCell>
-                <TableCell>
-                  <Badge variant={rule.status === 'active' ? 'default' : 'secondary'}>{rule.status}</Badge>
-                </TableCell>
-                <TableCell className="text-right">
-                  <div className="flex justify-end gap-1">
-                    <Button variant="ghost" size="icon" aria-label={`Edit ${group.name} ${ordinalHour(rule.hour)} hour`} onClick={() => onEdit(rule)}>
-                      <Edit2 className="h-4 w-4" />
-                    </Button>
-                    <Button variant="ghost" size="icon" aria-label={`Delete ${group.name} ${ordinalHour(rule.hour)} hour`} onClick={() => onDelete(rule)}>
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </div>
-                </TableCell>
+      <CardContent>
+        <div className="overflow-x-auto rounded-lg border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead className="w-[100px]">Hour</TableHead>
+                <TableHead className="w-[120px]">Multiplier</TableHead>
+                <TableHead className="min-w-[200px]">Description</TableHead>
+                <TableHead className="min-w-[110px] text-center">Status</TableHead>
+                <TableHead className="w-[96px] px-2 text-right">Actions</TableHead>
               </TableRow>
-            ))
-          )}
-        </TableBody>
-      </Table>
+            </TableHeader>
+            <TableBody>
+              {rules.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
+                    No multiplier rules configured yet
+                  </TableCell>
+                </TableRow>
+              ) : (
+                rules.map((rule) => {
+                  const isActive = rule.status === 'active'
+                  return (
+                    <TableRow key={rule.id} className={isActive ? undefined : 'opacity-70'}>
+                      <TableCell className="font-medium tabular-nums">
+                        {ordinalHour(rule.hour)}
+                      </TableCell>
+                      <TableCell className="font-semibold tabular-nums">
+                        {rule.multiplier}x
+                      </TableCell>
+                      <TableCell className="text-muted-foreground">{rule.description}</TableCell>
+                      <TableCell className="text-center">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                          <span
+                            className={`size-2 rounded-full ${
+                              isActive ? 'bg-emerald-500' : 'bg-muted-foreground/40'
+                            }`}
+                          />
+                          <span
+                            className={
+                              isActive
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-muted-foreground'
+                            }
+                          >
+                            {isActive ? 'Active' : 'Inactive'}
+                          </span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="space-x-1 px-2 text-right">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Edit ${group.name} ${ordinalHour(rule.hour)} hour`}
+                          onClick={() => onEdit(rule)}
+                        >
+                          <Edit2 className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Delete ${group.name} ${ordinalHour(rule.hour)} hour`}
+                          onClick={() => onDelete(rule)}
+                        >
+                          <Trash2 className="h-4 w-4 text-destructive" />
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  )
+                })
+              )}
+            </TableBody>
+          </Table>
 
-      <div className="border-t bg-muted/20 px-6 py-3">
-        <Button variant="outline" size="sm" className="w-full gap-2" onClick={onAdd}>
-          <Plus className="h-4 w-4" />
-          Add Multiplier Rule
-        </Button>
-      </div>
-    </section>
+          <button
+            type="button"
+            onClick={() => onAdd(group.id)}
+            className="flex w-full items-center gap-2 border-t px-4 py-3 text-left text-sm font-medium text-foreground transition-colors hover:bg-muted/50"
+          >
+            <Plus className="h-4 w-4 text-muted-foreground" />
+            Add another rule
+          </button>
+        </div>
+      </CardContent>
+    </Card>
   )
 }

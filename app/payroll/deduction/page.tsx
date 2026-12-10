@@ -22,6 +22,7 @@ import {
   type DeductionRule,
   type DeductionRuleFormValues,
   type DeductionRulesResponse,
+  type DeductionType,
 } from '@/components/payroll/deduction/types'
 
 const ENDPOINT = '/api/payroll/deduction-rules'
@@ -46,17 +47,20 @@ function toPayload(values: DeductionRuleFormValues) {
 export default function ManageDeductionPage() {
   const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [defaultType, setDefaultType] = useState<DeductionType>('tax')
   const [editingRule, setEditingRule] = useState<DeductionRule | null>(null)
   const [deactivateTarget, setDeactivateTarget] = useState<DeductionRule | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const openCreate = () => {
+  const openCreate = (type: DeductionType = 'tax') => {
     setEditingRule(null)
+    setDefaultType(type)
     setDialogOpen(true)
   }
 
   const openEdit = (rule: DeductionRule) => {
     setEditingRule(rule)
+    setDefaultType(rule.type)
     setDialogOpen(true)
   }
 
@@ -93,13 +97,15 @@ export default function ManageDeductionPage() {
     .filter(({ rules: groupRules }) => groupRules.length > 0)
 
   return (
-    <div className="space-y-6 p-6">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Manage Deduction</h1>
-      </div>
-
-      <div className="flex justify-end">
-        <Button onClick={openCreate} disabled={!data} className="gap-2">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight">Manage Deduction</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Master salary deduction rules by category. Site assignments are configured in Payroll Management.
+          </p>
+        </div>
+        <Button onClick={() => openCreate('tax')} disabled={!data} className="gap-2">
           <Plus className="h-4 w-4" />
           Add Deduction Rule
         </Button>
@@ -113,8 +119,8 @@ export default function ManageDeductionPage() {
 
       {isLoading && (
         <div className="space-y-4">
-          <Skeleton className="h-40 w-full" />
-          <Skeleton className="h-40 w-full" />
+          <Skeleton className="h-48 w-full" />
+          <Skeleton className="h-48 w-full" />
         </div>
       )}
 
@@ -139,6 +145,7 @@ export default function ManageDeductionPage() {
             key={group.id}
             group={group}
             rules={groupRules}
+            onAdd={openCreate}
             onEdit={openEdit}
             onDeactivate={setDeactivateTarget}
           />
@@ -148,6 +155,7 @@ export default function ManageDeductionPage() {
       <DeductionRuleDialog
         open={dialogOpen}
         rule={editingRule}
+        defaultType={defaultType}
         onOpenChange={setDialogOpen}
         onSubmit={handleSubmit}
       />

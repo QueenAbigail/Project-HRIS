@@ -2,6 +2,8 @@
 
 import { useState } from 'react'
 import useSWR from 'swr'
+import { CalendarDays } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
   AlertDialog,
@@ -13,10 +15,12 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { NationalHolidaysDialog } from '@/components/payroll/overtime/national-holidays-dialog'
 import { OvertimeRuleDialog } from '@/components/payroll/overtime/overtime-rule-dialog'
 import { OvertimeRuleGroup } from '@/components/payroll/overtime/overtime-rule-group'
 import {
   overtimeTypeGroups,
+  type NationalHolidaysResponse,
   type OvertimeRule,
   type OvertimeRuleFormValues,
   type OvertimeRulesResponse,
@@ -25,30 +29,37 @@ import {
 import { ordinalHour } from '@/lib/overtime-rules'
 
 const ENDPOINT = '/api/payroll/overtime-rules'
+const HOLIDAYS_ENDPOINT = '/api/payroll/holidays'
 
-async function fetcher(url: string): Promise<OvertimeRulesResponse> {
+async function fetcher<T>(url: string): Promise<T> {
   const res = await fetch(url)
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(body.error ?? 'Failed to load overtime rules')
-  return body
+  if (!res.ok) throw new Error(body.error ?? 'Failed to load data')
+  return body as T
 }
 
 export default function ManageOvertimePage() {
-  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
-  const [dialogType, setDialogType] = useState<OvertimeType>('overtime_weekly')
+  const { data, error, isLoading, mutate } = useSWR<OvertimeRulesResponse>(ENDPOINT, fetcher)
+  const {
+    data: holidaysData,
+    mutate: mutateHolidays,
+  } = useSWR<NationalHolidaysResponse>(HOLIDAYS_ENDPOINT, fetcher)
+
+  const [defaultType, setDefaultType] = useState<OvertimeType>('overtime_weekly')
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [holidaysOpen, setHolidaysOpen] = useState(false)
   const [editingRule, setEditingRule] = useState<OvertimeRule | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<OvertimeRule | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 
-  const openCreate = (type: OvertimeType) => {
-    setDialogType(type)
+  const openCreate = (type: OvertimeType = 'overtime_weekly') => {
+    setDefaultType(type)
     setEditingRule(null)
     setDialogOpen(true)
   }
 
   const openEdit = (rule: OvertimeRule) => {
-    setDialogType(rule.type)
+    setDefaultType(rule.type)
     setEditingRule(rule)
     setDialogOpen(true)
   }
@@ -58,11 +69,11 @@ export default function ManageOvertimePage() {
       method: editingRule ? 'PATCH' : 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        type: dialogType,
+        type: values.type,
         hour: Number(values.hour),
         multiplier: Number(values.multiplier),
         description: values.description,
-        status: editingRule?.status ?? 'active',
+        status: values.status,
       }),
     })
     const body = await res.json().catch(() => ({}))
@@ -87,13 +98,17 @@ export default function ManageOvertimePage() {
   }
 
   const rules = data?.rules ?? []
-  const dialogGroup = overtimeTypeGroups.find((group) => group.id === dialogType)
+  const holidays = holidaysData?.holidays ?? []
   const deleteGroup = overtimeTypeGroups.find((group) => group.id === deleteTarget?.type)
 
   return (
-    <div className="space-y-6 p-6">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight">Manage Overtime</h1>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-bold tracking-tight">Manage Overtime</h1>
+        <Button onClick={() => setHolidaysOpen(true)} className="gap-2">
+          <CalendarDays className="h-4 w-4" />
+          National Holidays
+        </Button>
       </div>
 
       {actionError && (
@@ -122,7 +137,7 @@ export default function ManageOvertimePage() {
               key={group.id}
               group={group}
               rules={rules.filter((rule) => rule.type === group.id)}
-              onAdd={() => openCreate(group.id)}
+              onAdd={openCreate}
               onEdit={openEdit}
               onDelete={setDeleteTarget}
             />
@@ -132,10 +147,17 @@ export default function ManageOvertimePage() {
 
       <OvertimeRuleDialog
         open={dialogOpen}
-        typeName={dialogGroup?.name ?? ''}
         rule={editingRule}
+        defaultType={defaultType}
         onOpenChange={setDialogOpen}
         onSubmit={handleSubmit}
+      />
+
+      <NationalHolidaysDialog
+        open={holidaysOpen}
+        holidays={holidays}
+        onOpenChange={setHolidaysOpen}
+        onMutate={mutateHolidays}
       />
 
       <AlertDialog open={deleteTarget !== null} onOpenChange={(open) => !open && setDeleteTarget(null)}>
@@ -143,12 +165,16 @@ export default function ManageOvertimePage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete Multiplier Rule</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteTarget && `${deleteGroup?.name} - ${ordinalHour(deleteTarget.hour)} hour (${deleteTarget.multiplier}x) will be removed. If it has already been used in recorded overtime hours, it is deactivated instead so payroll history is kept.`}
+              {deleteTarget &&
+                `${deleteGroup?.name} - ${ordinalHour(deleteTarget.hour)} hour (${deleteTarget.multiplier}x) will be removed. If it has already been used in recorded overtime hours, it is deactivated instead so payroll history is kept.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+            <AlertDialogAction
+              onClick={handleDelete}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
               Delete
             </AlertDialogAction>
           </AlertDialogFooter>

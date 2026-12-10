@@ -7,7 +7,7 @@ export const deductionRuleInputSchema = z
     name: z.string().trim().min(1, 'Name is required').max(200),
     type: z.nativeEnum(DeductionType),
     deductionType: z.nativeEnum(DeductionCalculationType),
-    value: z.number().finite().min(0).max(9999.9999),
+    value: z.number().finite().min(0).max(999_999_999.9999),
     status: z.enum(['active', 'inactive']).default('active'),
   })
   .superRefine((data, ctx) => {
