@@ -1,0 +1,127 @@
+import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
+import { prisma } from '@/lib/prisma'
+import { getCurrentUser } from '@/lib/system'
+import { canManagePayroll } from '@/lib/authorization'
+import { computePeriodWindow, ensureSitePeriod } from '@/lib/payroll-engine'
+
+const editEmployeeSchema = z.object({
+  monthKey: z.string().optional(),
+  effectiveDays: z.number().int().min(0).max(31),
+  presentDays: z.number().int().min(0).max(31),
+  alphaDays: z.number().int().min(0).max(31),
+  baseSalary: z.number().min(0),
+  positionAllowance: z.number().min(0),
+  earningsAmount: z.number().min(0),
+  overtimeEarnings: z.number().min(0),
+  totalDeductions: z.number().min(0),
+  note: z.string().max(300).optional(),
+})
+
+export async function PATCH(
+  req: NextRequest,
+  context: { params: Promise<{ siteId: string; userId: string }> },
+) {
+  const user = await getCurrentUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canManagePayroll(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  const { siteId, userId } = await context.params
+  const parsed = editEmployeeSchema.safeParse(await req.json().catch(() => null))
+  if (!parsed.success) {
+    return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'Invalid input' }, { status: 400 })
+  }
+
+  try {
+    const [site, targetEmp] = await Promise.all([
+      prisma.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
+      prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, siteId: true } }),
+    ])
+    if (!site || !targetEmp || targetEmp.siteId !== siteId) {
+      return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
+    }
+
+    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+    const period = await ensureSitePeriod(site.id, window)
+    if (period.lockedAt) {
+      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
+
+    const existing = await prisma.payrollCalculation.findUnique({
+      where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
+    })
+
+    const divisor = Math.max(1, parsed.data.effectiveDays)
+    const alphaDeduction =
+      parsed.data.alphaDays > 0 && parsed.data.baseSalary > 0
+        ? Math.round((parsed.data.baseSalary / divisor) * parsed.data.alphaDays)
+        : 0
+
+    const bonusAmount = existing ? Number(existing.bonusAmount) : 0
+    const grossSalary =
+      parsed.data.baseSalary +
+      parsed.data.positionAllowance +
+      parsed.data.earningsAmount +
+      parsed.data.overtimeEarnings +
+      bonusAmount
+    const netPay = Math.max(0, grossSalary - alphaDeduction - parsed.data.totalDeductions)
+
+    const updated = await prisma.payrollCalculation.upsert({
+      where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
+      create: {
+        userId,
+        payrollPeriodId: period.id,
+        effectiveDays: parsed.data.effectiveDays,
+        presentDays: parsed.data.presentDays,
+        alphaDays: parsed.data.alphaDays,
+        alphaDeduction,
+        baseSalary: parsed.data.baseSalary,
+        positionAllowance: parsed.data.positionAllowance,
+        earningsAmount: parsed.data.earningsAmount,
+        overtimeEarnings: parsed.data.overtimeEarnings,
+        bonusAmount,
+        totalDeductions: parsed.data.totalDeductions,
+        grossSalary,
+        netPay,
+        source: 'edited',
+        needsHrAction: false,
+        hrActionNote: parsed.data.note || 'Diedit manual oleh HR',
+      },
+      update: {
+        effectiveDays: parsed.data.effectiveDays,
+        presentDays: parsed.data.presentDays,
+        alphaDays: parsed.data.alphaDays,
+        alphaDeduction,
+        baseSalary: parsed.data.baseSalary,
+        positionAllowance: parsed.data.positionAllowance,
+        earningsAmount: parsed.data.earningsAmount,
+        overtimeEarnings: parsed.data.overtimeEarnings,
+        totalDeductions: parsed.data.totalDeductions,
+        grossSalary,
+        netPay,
+        source: 'edited',
+        needsHrAction: false,
+        hrActionNote: parsed.data.note || 'Diedit manual oleh HR',
+      },
+    })
+
+    await prisma.payrollAuditLog.create({
+      data: {
+        payrollPeriodId: period.id,
+        siteId,
+        userId,
+        actorId: user.id,
+        actorName: user.name,
+        action: 'EDIT_EMPLOYEE',
+        summary: `Edit manual payroll ${targetEmp.name} (Net Pay Rp ${netPay.toLocaleString('id-ID')})${parsed.data.note ? ` — ${parsed.data.note}` : ''}. Ditandai source = edited.`,
+      },
+    })
+
+    return NextResponse.json({ calculation: updated })
+  } catch (err) {
+    console.error('[v0] Failed to edit employee payroll:', err)
+    return NextResponse.json({ error: 'Failed to update employee payroll' }, { status: 500 })
+  }
+}
