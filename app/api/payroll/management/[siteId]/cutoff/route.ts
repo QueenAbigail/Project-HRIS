@@ -3,11 +3,15 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, formatCutoffLabel } from '@/lib/payroll-engine'
+import {
+  computePeriodWindow,
+  formatCutoffLabel,
+  syncSitePayrollCalculations,
+} from '@/lib/payroll-engine'
 
 const cutoffSchema = z.object({
   cutoffDay: z.enum(['15', '20', '25', 'end_of_month']),
-  monthKey: z.string().optional(),
+  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
 })
 
 export async function PATCH(
@@ -33,38 +37,74 @@ export async function PATCH(
     })
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
 
-    const updated = await prisma.site.update({
-      where: { id: siteId },
-      data: { cutoffDay: parsed.data.cutoffDay },
-      select: { id: true, cutoffDay: true },
+    const currentWindow = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+    const window = computePeriodWindow(parsed.data.cutoffDay, { monthKey: parsed.data.monthKey })
+
+    const result = await prisma.$transaction(async (tx) => {
+      const lockedPeriod = await tx.payrollPeriod.findFirst({
+        where: {
+          siteId,
+          lockedAt: { not: null },
+          ...(parsed.data.monthKey ? { month: currentWindow.monthDate } : {}),
+        },
+        select: { id: true },
+      })
+      if (lockedPeriod) {
+        throw new Error('LOCKED')
+      }
+
+      const updated = await tx.site.update({
+        where: { id: siteId },
+        data: { cutoffDay: parsed.data.cutoffDay },
+        select: { id: true, cutoffDay: true },
+      })
+
+      const period = await tx.payrollPeriod.findUnique({
+        where: { siteId_month: { siteId, month: window.monthDate } },
+        select: { id: true, lockedAt: true },
+      })
+      if (period?.lockedAt) {
+        throw new Error('LOCKED')
+      }
+
+      if (period) {
+        await tx.payrollPeriod.update({
+          where: { id: period.id },
+          data: { startDate: window.startDate, endDate: window.endDate },
+        })
+      }
+
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: period?.id ?? null,
+          siteId,
+          actorId: user.id,
+          actorName: user.name,
+          action: 'SET_CUTOFF',
+          summary: `Cut-off ${site.code} diubah menjadi ${formatCutoffLabel(parsed.data.cutoffDay)} (${window.cutoffRangeLabel}).`,
+        },
+      })
+
+      return { updated, hasUnlockedPeriod: Boolean(period) }
     })
 
-    const window = computePeriodWindow(updated.cutoffDay, { monthKey: parsed.data.monthKey })
-    const period = await prisma.payrollPeriod.findUnique({
-      where: { siteId_month: { siteId, month: window.monthDate } },
-      select: { id: true, lockedAt: true },
-    })
-
-    if (period && !period.lockedAt) {
-      await prisma.payrollPeriod.update({
-        where: { id: period.id },
-        data: { startDate: window.startDate, endDate: window.endDate },
+    if (result.hasUnlockedPeriod) {
+      await syncSitePayrollCalculations({
+        siteId,
+        monthKey: window.monthKey,
+        actorId: user.id,
+        actorName: user.name,
       })
     }
 
-    await prisma.payrollAuditLog.create({
-      data: {
-        payrollPeriodId: period?.id ?? null,
-        siteId,
-        actorId: user.id,
-        actorName: user.name,
-        action: 'SET_CUTOFF',
-        summary: `Cut-off ${site.code} diubah menjadi ${formatCutoffLabel(parsed.data.cutoffDay)} (${window.cutoffRangeLabel}).`,
-      },
-    })
-
-    return NextResponse.json({ site: updated, window })
+    return NextResponse.json({ site: result.updated, window })
   } catch (err) {
+    if (err instanceof Error && err.message === 'LOCKED') {
+      return NextResponse.json(
+        { error: 'Periode sudah Finalized & Locked. Cut-off tidak dapat diubah.' },
+        { status: 409 },
+      )
+    }
     console.error('[v0] Failed to update site cutoff:', err)
     return NextResponse.json({ error: 'Failed to update cut-off' }, { status: 500 })
   }

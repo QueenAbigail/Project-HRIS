@@ -18,8 +18,8 @@ const importRowSchema = z.object({
 })
 
 const importPayloadSchema = z.object({
-  monthKey: z.string().optional(),
-  rows: z.array(importRowSchema).min(1),
+  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  rows: z.array(importRowSchema).min(1).max(1000),
 })
 
 export async function POST(
@@ -51,105 +51,165 @@ export async function POST(
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked. Import Excel diblokir.' }, { status: 409 })
     }
 
-    const siteUsers = await prisma.user.findMany({
-      where: { siteId, status: 'ACTIVE' },
-      select: { id: true, employeeCode: true, name: true },
-    })
+    const [siteUsers, salaryRules, periodBonuses] = await Promise.all([
+      prisma.user.findMany({
+        where: { siteId, status: 'ACTIVE' },
+        select: { id: true, employeeCode: true, name: true, positionId: true },
+      }),
+      prisma.salaryRule.findMany({
+        where: {
+          siteId,
+          status: 'active',
+          effectiveDate: { lte: window.endDate },
+          OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
+        },
+        orderBy: { effectiveDate: 'desc' },
+      }),
+      prisma.payrollBonus.findMany({
+        where: { payrollPeriodId: period.id, status: { not: 'rejected' } },
+      }),
+    ])
 
     const byCode = new Map(
       siteUsers
         .filter((u) => u.employeeCode)
         .map((u) => [u.employeeCode!.trim().toLowerCase(), u]),
     )
-    const byName = new Map(siteUsers.map((u) => [u.name.trim().toLowerCase(), u]))
+    const nameCounts = new Map<string, number>()
+    for (const u of siteUsers) {
+      const k = u.name.trim().toLowerCase()
+      nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1)
+    }
+    const byName = new Map(
+      siteUsers
+        .filter((u) => nameCounts.get(u.name.trim().toLowerCase()) === 1)
+        .map((u) => [u.name.trim().toLowerCase(), u]),
+    )
 
-    let importedCount = 0
-    let skippedCount = 0
-
-    for (const row of parsed.data.rows) {
-      const matched =
-        (row.employeeCode ? byCode.get(row.employeeCode.trim().toLowerCase()) : undefined) ??
-        (row.name ? byName.get(row.name.trim().toLowerCase()) : undefined)
-      if (!matched) {
-        skippedCount += 1
-        continue
+    const bonusSumByUser = new Map<string, number>()
+    for (const b of periodBonuses) {
+      const cat = (b.notes ?? 'bonus').toLowerCase()
+      if (cat !== 'overtime' && cat !== 'deduction') {
+        bonusSumByUser.set(b.userId, (bonusSumByUser.get(b.userId) ?? 0) + Number(b.amount))
       }
-
-      const existing = await prisma.payrollCalculation.findUnique({
-        where: { userId_payrollPeriodId: { userId: matched.id, payrollPeriodId: period.id } },
-      })
-
-      const effectiveDays = row.effectiveDays ?? existing?.effectiveDays ?? 0
-      const presentDays = row.presentDays ?? existing?.presentDays ?? 0
-      const alphaDays = row.alphaDays ?? existing?.alphaDays ?? 0
-      const baseSalary = row.baseSalary ?? Number(existing?.baseSalary ?? 0)
-      const positionAllowance = Number(existing?.positionAllowance ?? 0)
-      const earningsAmount = row.earningsAmount ?? Number(existing?.earningsAmount ?? 0)
-      const overtimeEarnings = row.overtimeEarnings ?? Number(existing?.overtimeEarnings ?? 0)
-      const totalDeductions = row.totalDeductions ?? Number(existing?.totalDeductions ?? 0)
-      const bonusAmount = Number(existing?.bonusAmount ?? 0)
-
-      const divisor = Math.max(1, effectiveDays)
-      const alphaDeduction =
-        alphaDays > 0 && baseSalary > 0 ? Math.round((baseSalary / divisor) * alphaDays) : 0
-      const grossSalary =
-        baseSalary + positionAllowance + earningsAmount + overtimeEarnings + bonusAmount
-      const netPay = Math.max(0, grossSalary - alphaDeduction - totalDeductions)
-
-      await prisma.payrollCalculation.upsert({
-        where: { userId_payrollPeriodId: { userId: matched.id, payrollPeriodId: period.id } },
-        create: {
-          userId: matched.id,
-          payrollPeriodId: period.id,
-          effectiveDays,
-          presentDays,
-          alphaDays,
-          alphaDeduction,
-          baseSalary,
-          positionAllowance,
-          earningsAmount,
-          overtimeEarnings,
-          bonusAmount,
-          totalDeductions,
-          grossSalary,
-          netPay,
-          source: 'excel',
-          needsHrAction: false,
-          hrActionNote: 'Imported from Excel/CSV',
-        },
-        update: {
-          effectiveDays,
-          presentDays,
-          alphaDays,
-          alphaDeduction,
-          baseSalary,
-          earningsAmount,
-          overtimeEarnings,
-          totalDeductions,
-          grossSalary,
-          netPay,
-          source: 'excel',
-          needsHrAction: false,
-          hrActionNote: 'Imported from Excel/CSV',
-        },
-      })
-
-      importedCount += 1
     }
 
-    await prisma.payrollAuditLog.create({
-      data: {
-        payrollPeriodId: period.id,
-        siteId,
-        actorId: user.id,
-        actorName: user.name,
-        action: 'EXCEL_IMPORT',
-        summary: `Import Excel/CSV untuk ${site.code}: ${importedCount} karyawan diperbarui (source = excel)${skippedCount > 0 ? `, ${skippedCount} baris tidak cocok` : ''}.`,
+    const { importedCount, skippedCount } = await prisma.$transaction(
+      async (tx) => {
+        const claimed = await tx.payrollPeriod.updateMany({
+          where: { id: period.id, lockedAt: null },
+          data: { updatedAt: new Date() },
+        })
+        if (claimed.count === 0) throw new Error('LOCKED')
+
+        let imported = 0
+        let skipped = 0
+
+        for (const row of parsed.data.rows) {
+          const matched =
+            (row.employeeCode ? byCode.get(row.employeeCode.trim().toLowerCase()) : undefined) ??
+            (row.name ? byName.get(row.name.trim().toLowerCase()) : undefined)
+          if (!matched) {
+            skipped += 1
+            continue
+          }
+
+          const existing = await tx.payrollCalculation.findUnique({
+            where: { userId_payrollPeriodId: { userId: matched.id, payrollPeriodId: period.id } },
+          })
+
+          const matchedRule = matched.positionId
+            ? salaryRules.find((r) => r.positionId === matched.positionId)
+            : undefined
+
+          const effectiveDays = row.effectiveDays ?? existing?.effectiveDays ?? 0
+          const presentDays = row.presentDays ?? existing?.presentDays ?? 0
+          const alphaDays = row.alphaDays ?? existing?.alphaDays ?? 0
+          const baseSalary = row.baseSalary ?? Number(existing?.baseSalary ?? 0)
+          const positionAllowance = existing
+            ? Number(existing.positionAllowance)
+            : matchedRule
+              ? Number(matchedRule.positionAllowance)
+              : 0
+          const earningsAmount = row.earningsAmount ?? Number(existing?.earningsAmount ?? 0)
+          const overtimeEarnings = row.overtimeEarnings ?? Number(existing?.overtimeEarnings ?? 0)
+          const totalDeductions = row.totalDeductions ?? Number(existing?.totalDeductions ?? 0)
+          const bonusAmount = existing
+            ? Number(existing.bonusAmount)
+            : bonusSumByUser.get(matched.id) ?? 0
+
+          const divisor = Math.max(1, effectiveDays)
+          const alphaDeduction =
+            alphaDays > 0 && baseSalary > 0 ? Math.round((baseSalary / divisor) * alphaDays) : 0
+          const grossSalary =
+            baseSalary + positionAllowance + earningsAmount + overtimeEarnings + bonusAmount
+          const netPay = Math.max(0, grossSalary - alphaDeduction - totalDeductions)
+
+          await tx.payrollCalculation.upsert({
+            where: { userId_payrollPeriodId: { userId: matched.id, payrollPeriodId: period.id } },
+            create: {
+              userId: matched.id,
+              payrollPeriodId: period.id,
+              effectiveDays,
+              presentDays,
+              alphaDays,
+              alphaDeduction,
+              baseSalary,
+              positionAllowance,
+              earningsAmount,
+              overtimeEarnings,
+              bonusAmount,
+              totalDeductions,
+              grossSalary,
+              netPay,
+              source: 'excel',
+              needsHrAction: false,
+              hrActionNote: 'Imported from Excel/CSV',
+            },
+            update: {
+              effectiveDays,
+              presentDays,
+              alphaDays,
+              alphaDeduction,
+              baseSalary,
+              earningsAmount,
+              overtimeEarnings,
+              totalDeductions,
+              grossSalary,
+              netPay,
+              source: 'excel',
+              needsHrAction: false,
+              hrActionNote: 'Imported from Excel/CSV',
+            },
+          })
+
+          imported += 1
+        }
+
+        await tx.payrollAuditLog.create({
+          data: {
+            payrollPeriodId: period.id,
+            siteId,
+            actorId: user.id,
+            actorName: user.name,
+            action: 'EXCEL_IMPORT',
+            summary: `Import Excel/CSV untuk ${site.code}: ${imported} karyawan diperbarui (source = excel)${skipped > 0 ? `, ${skipped} baris tidak cocok` : ''}.`,
+          },
+        })
+
+        return { importedCount: imported, skippedCount: skipped }
       },
-    })
+      { timeout: 30000 },
+    )
 
     return NextResponse.json({ importedCount, skippedCount })
   } catch (err) {
+    if (err instanceof Error && err.message === 'LOCKED') {
+      return NextResponse.json(
+        { error: 'Periode sudah Finalized & Locked. Import Excel diblokir.' },
+        { status: 409 },
+      )
+    }
     console.error('[v0] Failed to import Excel rows:', err)
     return NextResponse.json({ error: 'Failed to import Excel rows' }, { status: 500 })
   }

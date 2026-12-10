@@ -10,7 +10,7 @@ const toggleRuleSchema = z.object({
   ruleId: z.string().min(1),
   enabled: z.boolean(),
   positionId: z.string().nullable().optional(),
-  monthKey: z.string().optional(),
+  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
 })
 
 export async function POST(
@@ -37,90 +37,96 @@ export async function POST(
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
 
     const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
-    const period = await prisma.payrollPeriod.findUnique({
-      where: { siteId_month: { siteId, month: window.monthDate } },
-      select: { id: true, lockedAt: true },
-    })
-    if (period?.lockedAt) {
-      return NextResponse.json(
-        { error: 'Periode sudah Finalized & Locked. Pengaturan rule site tidak dapat diubah.' },
-        { status: 409 },
-      )
-    }
-
     const { kind, ruleId, enabled, positionId } = parsed.data
 
-    if (kind === 'earning') {
-      const rule = await prisma.payrollEarning.findUnique({
-        where: { id: ruleId },
-        select: { id: true, name: true },
-      })
-      if (!rule) return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
 
-      if (enabled) {
-        const existing = await prisma.payrollEarningAssignment.findFirst({
-          where: { siteId, earningRuleId: ruleId },
+      const lockedPeriod = await tx.payrollPeriod.findFirst({
+        where: { siteId, lockedAt: { not: null } },
+        select: { id: true },
+      })
+      if (lockedPeriod) {
+        throw new Error('LOCKED')
+      }
+
+      const period = await tx.payrollPeriod.findUnique({
+        where: { siteId_month: { siteId, month: window.monthDate } },
+        select: { id: true },
+      })
+
+      if (kind === 'earning') {
+        const rule = await tx.payrollEarning.findUnique({
+          where: { id: ruleId },
+          select: { id: true, name: true },
         })
-        if (existing) {
-          await prisma.payrollEarningAssignment.update({
-            where: { id: existing.id },
-            data: { positionId: positionId ?? null },
+        if (!rule) throw new Error('EARNING_NOT_FOUND')
+
+        if (enabled) {
+          const existing = await tx.payrollEarningAssignment.findFirst({
+            where: { siteId, earningRuleId: ruleId },
           })
+          if (existing) {
+            await tx.payrollEarningAssignment.update({
+              where: { id: existing.id },
+              data: { positionId: positionId ?? null },
+            })
+          } else {
+            await tx.payrollEarningAssignment.create({
+              data: {
+                siteId,
+                earningRuleId: ruleId,
+                positionId: positionId ?? null,
+              },
+            })
+          }
         } else {
-          await prisma.payrollEarningAssignment.create({
-            data: {
-              siteId,
-              earningRuleId: ruleId,
-              positionId: positionId ?? null,
-            },
+          await tx.payrollEarningAssignment.deleteMany({
+            where: { siteId, earningRuleId: ruleId },
           })
         }
-      } else {
-        await prisma.payrollEarningAssignment.deleteMany({
-          where: { siteId, earningRuleId: ruleId },
-        })
-      }
 
-      await prisma.payrollAuditLog.create({
-        data: {
-          payrollPeriodId: period?.id ?? null,
-          siteId,
-          actorId: user.id,
-          actorName: user.name,
-          action: 'UPDATE_SITE_RULE',
-          summary: `${enabled ? 'Mengaktifkan' : 'Menonaktifkan'} Earning "${rule.name}" di site ${site.code}.`,
-        },
-      })
-    } else {
-      const rule = await prisma.deductionRule.findUnique({
-        where: { id: ruleId },
-        select: { id: true, name: true },
-      })
-      if (!rule) return NextResponse.json({ error: 'Deduction rule not found' }, { status: 404 })
-
-      if (enabled) {
-        await prisma.deductionRuleSiteAssignment.upsert({
-          where: { deductionRuleId_siteId: { deductionRuleId: ruleId, siteId } },
-          create: { deductionRuleId: ruleId, siteId },
-          update: {},
+        await tx.payrollAuditLog.create({
+          data: {
+            payrollPeriodId: period?.id ?? null,
+            siteId,
+            actorId: user.id,
+            actorName: user.name,
+            action: 'UPDATE_SITE_RULE',
+            summary: `${enabled ? 'Mengaktifkan' : 'Menonaktifkan'} Earning "${rule.name}" di site ${site.code}.`,
+          },
         })
       } else {
-        await prisma.deductionRuleSiteAssignment.deleteMany({
-          where: { siteId, deductionRuleId: ruleId },
+        const rule = await tx.deductionRule.findUnique({
+          where: { id: ruleId },
+          select: { id: true, name: true },
+        })
+        if (!rule) throw new Error('DEDUCTION_NOT_FOUND')
+
+        if (enabled) {
+          await tx.deductionRuleSiteAssignment.upsert({
+            where: { deductionRuleId_siteId: { deductionRuleId: ruleId, siteId } },
+            create: { deductionRuleId: ruleId, siteId },
+            update: {},
+          })
+        } else {
+          await tx.deductionRuleSiteAssignment.deleteMany({
+            where: { siteId, deductionRuleId: ruleId },
+          })
+        }
+
+        await tx.payrollAuditLog.create({
+          data: {
+            payrollPeriodId: period?.id ?? null,
+            siteId,
+            actorId: user.id,
+            actorName: user.name,
+            action: 'UPDATE_SITE_RULE',
+            summary: `${enabled ? 'Mengaktifkan' : 'Menonaktifkan'} Deduction "${rule.name}" di site ${site.code}.`,
+          },
         })
       }
-
-      await prisma.payrollAuditLog.create({
-        data: {
-          payrollPeriodId: period?.id ?? null,
-          siteId,
-          actorId: user.id,
-          actorName: user.name,
-          action: 'UPDATE_SITE_RULE',
-          summary: `${enabled ? 'Mengaktifkan' : 'Menonaktifkan'} Deduction "${rule.name}" di site ${site.code}.`,
-        },
-      })
-    }
+    })
 
     await syncSitePayrollCalculations({
       siteId,
@@ -131,6 +137,20 @@ export async function POST(
 
     return NextResponse.json({ ok: true })
   } catch (err) {
+    if (err instanceof Error) {
+      if (err.message === 'LOCKED') {
+        return NextResponse.json(
+          { error: 'Periode sudah Finalized & Locked. Pengaturan rule site tidak dapat diubah.' },
+          { status: 409 },
+        )
+      }
+      if (err.message === 'EARNING_NOT_FOUND') {
+        return NextResponse.json({ error: 'Earning rule not found' }, { status: 404 })
+      }
+      if (err.message === 'DEDUCTION_NOT_FOUND') {
+        return NextResponse.json({ error: 'Deduction rule not found' }, { status: 404 })
+      }
+    }
     console.error('[v0] Failed to update site rule:', err)
     return NextResponse.json({ error: 'Failed to update site rule' }, { status: 500 })
   }

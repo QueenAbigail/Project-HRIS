@@ -80,6 +80,9 @@ export function computePeriodWindow(
 
   if (options?.monthKey && /^\d{4}-\d{2}$/.test(options.monthKey)) {
     const [y, m] = options.monthKey.split('-').map(Number)
+    if (m < 1 || m > 12 || y < 2000 || y > 2100) {
+      throw new Error(`Invalid monthKey: ${options.monthKey}`)
+    }
     targetYear = y
     targetMonth = m - 1
   } else {
@@ -190,21 +193,17 @@ function computeTieredOvertime(
 }
 
 export async function ensureSitePeriod(siteId: string, window: PeriodWindow) {
-  let period = await prisma.payrollPeriod.findUnique({
+  return prisma.payrollPeriod.upsert({
     where: { siteId_month: { siteId, month: window.monthDate } },
+    create: {
+      siteId,
+      month: window.monthDate,
+      startDate: window.startDate,
+      endDate: window.endDate,
+      status: 'draft',
+    },
+    update: {},
   })
-  if (!period) {
-    period = await prisma.payrollPeriod.create({
-      data: {
-        siteId,
-        month: window.monthDate,
-        startDate: window.startDate,
-        endDate: window.endDate,
-        status: 'draft',
-      },
-    })
-  }
-  return period
 }
 
 export async function syncSitePayrollCalculations(options: {
@@ -358,14 +357,23 @@ export async function syncSitePayrollCalculations(options: {
     userMap.set(dateIso, { hours, isOff: off })
   }
 
-  // Index attendances per user -> dateIso -> attended?
+  // Index attendances per user -> dateIso -> attended? (exclude LEAVE so leave never triggers overtime)
   const attByUser = new Map<string, Set<string>>()
+  const attLeaveByUser = new Map<string, Set<string>>()
   for (const a of attendances) {
     const dateIso = toIsoDate(a.date)
+    if (a.status === 'LEAVE') {
+      let leaveSet = attLeaveByUser.get(a.userId)
+      if (!leaveSet) {
+        leaveSet = new Set()
+        attLeaveByUser.set(a.userId, leaveSet)
+      }
+      leaveSet.add(dateIso)
+      continue
+    }
     const isPresent =
       a.status === 'PRESENT' ||
       a.status === 'LATE' ||
-      a.status === 'LEAVE' ||
       a.actualCheckIn !== null
     if (isPresent) {
       let set = attByUser.get(a.userId)
@@ -458,6 +466,56 @@ export async function syncSitePayrollCalculations(options: {
   const todayIso = toIsoDate(new Date())
   let syncedCount = 0
   let skippedProtectedCount = 0
+  const pendingUpserts: Array<{
+    userId: string
+    payload: {
+      effectiveDays: number
+      presentDays: number
+      alphaDays: number
+      alphaDeduction: number
+      baseSalary: number
+      positionAllowance: number
+      earningsAmount: number
+      overtimeEarnings: number
+      bonusAmount: number
+      totalDeductions: number
+      grossSalary: number
+      netPay: number
+      earningsSnapshot: Array<{
+        ruleId: string
+        name: string
+        calculationType: string
+        unitAmount: number
+        calculatedAmount: number
+      }>
+      deductionsSnapshot: {
+        items: Array<{
+          ruleId: string
+          name: string
+          type: string
+          deductionType: string
+          value: number
+          calculatedAmount: number
+        }>
+        adjustmentDeduction: number
+      }
+      overtimeSnapshot: {
+        hourlyRate: number
+        fixedOtHours: number
+        fixedOtAmount: number
+        holidayOtHours: number
+        holidayOtAmount: number
+        bkoOtHours: number
+        bkoOtAmount: number
+        adjustmentOvertime: number
+      }
+      source: string
+      isNewHire: boolean
+      needsHrAction: boolean
+      hrActionNote: string | null
+      calculatedAt: Date
+    }
+  }> = []
 
   for (const emp of employees) {
     const existing = existingMap.get(emp.id)
@@ -472,6 +530,7 @@ export async function syncSitePayrollCalculations(options: {
 
     const userSched = schedByUser.get(emp.id)
     const userAtt = attByUser.get(emp.id) ?? new Set<string>()
+    const userAttLeaves = attLeaveByUser.get(emp.id) ?? new Set<string>()
     const userLeaves = leaveDatesByUser.get(emp.id) ?? new Set<string>()
 
     const workDays = Array.from(userSched?.entries() ?? []).filter(([, v]) => !v.isOff)
@@ -486,7 +545,7 @@ export async function syncSitePayrollCalculations(options: {
     if (hasSchedule) {
       for (const [dateIso, sched] of workDays) {
         const isAttended = userAtt.has(dateIso)
-        const isApprovedLeave = userLeaves.has(dateIso)
+        const isApprovedLeave = userLeaves.has(dateIso) || userAttLeaves.has(dateIso)
         const isHoliday = holidayMap.has(dateIso)
 
         if (isAttended || isApprovedLeave) {
@@ -504,8 +563,9 @@ export async function syncSitePayrollCalculations(options: {
         }
       }
     } else {
-      // Safety net: no schedule -> count attendance days without deducting Alpha
-      presentDays = userAtt.size
+      // Safety net: no schedule -> count attendance + leave days without deducting Alpha
+      const combined = new Set([...userAtt, ...userAttLeaves, ...userLeaves])
+      presentDays = combined.size
     }
 
     const bkoDays = bkoDaysByUser.get(emp.id) ?? 0
@@ -531,7 +591,7 @@ export async function syncSitePayrollCalculations(options: {
         : fullBaseSalary
 
     const alphaDeduction =
-      hasSchedule && effectiveDays > 0 && alphaDays > 0 && fullBaseSalary > 0
+      !isNewHire && hasSchedule && effectiveDays > 0 && alphaDays > 0 && fullBaseSalary > 0
         ? Math.round((fullBaseSalary / effectiveDays) * alphaDays)
         : 0
 
@@ -557,6 +617,8 @@ export async function syncSitePayrollCalculations(options: {
     const applicableEarnings = earningAssignments.filter(
       (ea) =>
         ea.earningRule.status === 'active' &&
+        ea.earningRule.effectiveFrom <= window.endDate &&
+        (!ea.earningRule.effectiveTo || ea.earningRule.effectiveTo >= window.startDate) &&
         (ea.positionId === null || ea.positionId === emp.positionId),
     )
     const earningsItems = applicableEarnings.map((ea) => {
@@ -646,30 +708,46 @@ export async function syncSitePayrollCalculations(options: {
       calculatedAt: new Date(),
     }
 
-    await prisma.payrollCalculation.upsert({
-      where: { userId_payrollPeriodId: { userId: emp.id, payrollPeriodId: period.id } },
-      create: {
-        userId: emp.id,
-        payrollPeriodId: period.id,
-        ...payload,
-      },
-      update: payload,
-    })
-
+    pendingUpserts.push({ userId: emp.id, payload })
     syncedCount += 1
   }
 
-  await prisma.payrollAuditLog.create({
-    data: {
-      payrollPeriodId: period.id,
-      siteId: site.id,
-      actorId: options.actorId ?? null,
-      actorName: options.actorName ?? 'System',
-      action: 'SYNC_AUTO',
-      summary: `Sync App ${site.code} (${window.monthLabel}): ${syncedCount} karyawan dihitung ulang${skippedProtectedCount > 0 ? `, ${skippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
-      details: { syncedCount, skippedProtectedCount, monthKey: window.monthKey },
+  await prisma.$transaction(
+    async (tx) => {
+      const claimed = await tx.payrollPeriod.updateMany({
+        where: { id: period.id, lockedAt: null },
+        data: { updatedAt: new Date() },
+      })
+      if (claimed.count === 0) {
+        throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
+      }
+
+      for (const item of pendingUpserts) {
+        await tx.payrollCalculation.upsert({
+          where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
+          create: {
+            userId: item.userId,
+            payrollPeriodId: period.id,
+            ...item.payload,
+          },
+          update: item.payload,
+        })
+      }
+
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: period.id,
+          siteId: site.id,
+          actorId: options.actorId ?? null,
+          actorName: options.actorName ?? 'System',
+          action: 'SYNC_AUTO',
+          summary: `Sync App ${site.code} (${window.monthLabel}): ${syncedCount} karyawan dihitung ulang${skippedProtectedCount > 0 ? `, ${skippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
+          details: { syncedCount, skippedProtectedCount, monthKey: window.monthKey },
+        },
+      })
     },
-  })
+    { timeout: 30000 },
+  )
 
   return { period, window, syncedCount, skippedProtectedCount }
 }

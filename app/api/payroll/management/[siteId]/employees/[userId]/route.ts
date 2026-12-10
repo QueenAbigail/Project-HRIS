@@ -68,59 +68,74 @@ export async function PATCH(
       bonusAmount
     const netPay = Math.max(0, grossSalary - alphaDeduction - parsed.data.totalDeductions)
 
-    const updated = await prisma.payrollCalculation.upsert({
-      where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
-      create: {
-        userId,
-        payrollPeriodId: period.id,
-        effectiveDays: parsed.data.effectiveDays,
-        presentDays: parsed.data.presentDays,
-        alphaDays: parsed.data.alphaDays,
-        alphaDeduction,
-        baseSalary: parsed.data.baseSalary,
-        positionAllowance: parsed.data.positionAllowance,
-        earningsAmount: parsed.data.earningsAmount,
-        overtimeEarnings: parsed.data.overtimeEarnings,
-        bonusAmount,
-        totalDeductions: parsed.data.totalDeductions,
-        grossSalary,
-        netPay,
-        source: 'edited',
-        needsHrAction: false,
-        hrActionNote: parsed.data.note || 'Diedit manual oleh HR',
-      },
-      update: {
-        effectiveDays: parsed.data.effectiveDays,
-        presentDays: parsed.data.presentDays,
-        alphaDays: parsed.data.alphaDays,
-        alphaDeduction,
-        baseSalary: parsed.data.baseSalary,
-        positionAllowance: parsed.data.positionAllowance,
-        earningsAmount: parsed.data.earningsAmount,
-        overtimeEarnings: parsed.data.overtimeEarnings,
-        totalDeductions: parsed.data.totalDeductions,
-        grossSalary,
-        netPay,
-        source: 'edited',
-        needsHrAction: false,
-        hrActionNote: parsed.data.note || 'Diedit manual oleh HR',
-      },
-    })
+    const updated = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.payrollPeriod.updateMany({
+        where: { id: period.id, lockedAt: null },
+        data: { updatedAt: new Date() },
+      })
+      if (claimed.count === 0) {
+        throw new Error('LOCKED')
+      }
 
-    await prisma.payrollAuditLog.create({
-      data: {
-        payrollPeriodId: period.id,
-        siteId,
-        userId,
-        actorId: user.id,
-        actorName: user.name,
-        action: 'EDIT_EMPLOYEE',
-        summary: `Edit manual payroll ${targetEmp.name} (Net Pay Rp ${netPay.toLocaleString('id-ID')})${parsed.data.note ? ` — ${parsed.data.note}` : ''}. Ditandai source = edited.`,
-      },
+      const calc = await tx.payrollCalculation.upsert({
+        where: { userId_payrollPeriodId: { userId, payrollPeriodId: period.id } },
+        create: {
+          userId,
+          payrollPeriodId: period.id,
+          effectiveDays: parsed.data.effectiveDays,
+          presentDays: parsed.data.presentDays,
+          alphaDays: parsed.data.alphaDays,
+          alphaDeduction,
+          baseSalary: parsed.data.baseSalary,
+          positionAllowance: parsed.data.positionAllowance,
+          earningsAmount: parsed.data.earningsAmount,
+          overtimeEarnings: parsed.data.overtimeEarnings,
+          bonusAmount,
+          totalDeductions: parsed.data.totalDeductions,
+          grossSalary,
+          netPay,
+          source: 'edited',
+          needsHrAction: false,
+          hrActionNote: parsed.data.note || 'Diedit manual oleh HR',
+        },
+        update: {
+          effectiveDays: parsed.data.effectiveDays,
+          presentDays: parsed.data.presentDays,
+          alphaDays: parsed.data.alphaDays,
+          alphaDeduction,
+          baseSalary: parsed.data.baseSalary,
+          positionAllowance: parsed.data.positionAllowance,
+          earningsAmount: parsed.data.earningsAmount,
+          overtimeEarnings: parsed.data.overtimeEarnings,
+          totalDeductions: parsed.data.totalDeductions,
+          grossSalary,
+          netPay,
+          source: 'edited',
+          needsHrAction: false,
+          hrActionNote: parsed.data.note || 'Diedit manual oleh HR',
+        },
+      })
+
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: period.id,
+          siteId,
+          userId,
+          actorId: user.id,
+          actorName: user.name,
+          action: 'EDIT_EMPLOYEE',
+          summary: `Edit manual payroll ${targetEmp.name} (Net Pay Rp ${netPay.toLocaleString('id-ID')})${parsed.data.note ? ` — ${parsed.data.note}` : ''}. Ditandai source = edited.`,
+        },
+      })
+
+      return calc
     })
 
     return NextResponse.json({ calculation: updated })
   } catch (err) {
+    if (err instanceof Error && err.message === 'LOCKED') {
+      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
     console.error('[v0] Failed to edit employee payroll:', err)
     return NextResponse.json({ error: 'Failed to update employee payroll' }, { status: 500 })
   }

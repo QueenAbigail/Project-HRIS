@@ -40,70 +40,96 @@ export async function GET(req: NextRequest) {
       orderBy: { name: 'asc' },
     })
 
-    const rows = await Promise.all(
-      sites.map(async (site) => {
-        const window = computePeriodWindow(site.cutoffDay, { monthKey: monthParam })
-        const period = await prisma.payrollPeriod.findUnique({
-          where: { siteId_month: { siteId: site.id, month: window.monthDate } },
-          include: {
-            calculations: {
-              select: {
-                grossSalary: true,
-                positionAllowance: true,
-                earningsAmount: true,
-                alphaDeduction: true,
-                totalDeductions: true,
-                netPay: true,
-                needsHrAction: true,
+    const rows: Array<{
+      siteId: string
+      siteName: string
+      siteCode: string
+      cutoffDay: string
+      cutoffLabel: string
+      monthKey: string
+      monthLabel: string
+      cutoffRange: string
+      employees: number
+      syncedEmployees: number
+      grossPayroll: number
+      allowanceAmount: number
+      deductionsAmount: number
+      netPayroll: number
+      status: 'locked' | 'draft' | 'not_synced'
+      lockedAt: string | null
+      issueCount: number
+      unacknowledgedIssueCount: number
+    }> = []
+
+    const BATCH_SIZE = 5
+    for (let i = 0; i < sites.length; i += BATCH_SIZE) {
+      const batch = sites.slice(i, i + BATCH_SIZE)
+      const batchRows = await Promise.all(
+        batch.map(async (site) => {
+          const window = computePeriodWindow(site.cutoffDay, { monthKey: monthParam })
+          const period = await prisma.payrollPeriod.findUnique({
+            where: { siteId_month: { siteId: site.id, month: window.monthDate } },
+            include: {
+              calculations: {
+                select: {
+                  grossSalary: true,
+                  positionAllowance: true,
+                  earningsAmount: true,
+                  alphaDeduction: true,
+                  totalDeductions: true,
+                  netPay: true,
+                  needsHrAction: true,
+                },
               },
             },
-          },
-        })
+          })
 
-        const calcs = period?.calculations ?? []
-        const grossPayroll = calcs.reduce((sum, c) => sum + Number(c.grossSalary), 0)
-        const allowanceAmount = calcs.reduce(
-          (sum, c) => sum + Number(c.positionAllowance) + Number(c.earningsAmount),
-          0,
-        )
-        const deductionsAmount = calcs.reduce(
-          (sum, c) => sum + Number(c.alphaDeduction) + Number(c.totalDeductions),
-          0,
-        )
-        const netPayroll = calcs.reduce((sum, c) => sum + Number(c.netPay), 0)
+          const calcs = period?.calculations ?? []
+          const grossPayroll = calcs.reduce((sum, c) => sum + Number(c.grossSalary), 0)
+          const allowanceAmount = calcs.reduce(
+            (sum, c) => sum + Number(c.positionAllowance) + Number(c.earningsAmount),
+            0,
+          )
+          const deductionsAmount = calcs.reduce(
+            (sum, c) => sum + Number(c.alphaDeduction) + Number(c.totalDeductions),
+            0,
+          )
+          const netPayroll = calcs.reduce((sum, c) => sum + Number(c.netPay), 0)
 
-        const issues = await buildSiteValidationIssues(site.id, window, period?.notes)
-        const unacknowledgedCount = issues.filter((i) => !i.acknowledged).length
+          const issues = await buildSiteValidationIssues(site.id, window, period?.notes)
+          const unacknowledgedCount = issues.filter((i) => !i.acknowledged).length
 
-        const isLocked = Boolean(period?.lockedAt)
-        const status: 'locked' | 'draft' | 'not_synced' = isLocked
-          ? 'locked'
-          : calcs.length > 0
-            ? 'draft'
-            : 'not_synced'
+          const isLocked = Boolean(period?.lockedAt)
+          const status: 'locked' | 'draft' | 'not_synced' = isLocked
+            ? 'locked'
+            : calcs.length > 0
+              ? 'draft'
+              : 'not_synced'
 
-        return {
-          siteId: site.id,
-          siteName: site.name,
-          siteCode: site.code,
-          cutoffDay: normalizeCutoffDay(site.cutoffDay),
-          cutoffLabel: window.cutoffLabel,
-          monthKey: window.monthKey,
-          monthLabel: window.monthLabel,
-          cutoffRange: window.cutoffRangeLabel,
-          employees: site._count.users,
-          syncedEmployees: calcs.length,
-          grossPayroll,
-          allowanceAmount,
-          deductionsAmount,
-          netPayroll,
-          status,
-          lockedAt: period?.lockedAt ? period.lockedAt.toISOString() : null,
-          issueCount: issues.length,
-          unacknowledgedIssueCount: unacknowledgedCount,
-        }
-      }),
-    )
+          return {
+            siteId: site.id,
+            siteName: site.name,
+            siteCode: site.code,
+            cutoffDay: normalizeCutoffDay(site.cutoffDay),
+            cutoffLabel: window.cutoffLabel,
+            monthKey: window.monthKey,
+            monthLabel: window.monthLabel,
+            cutoffRange: window.cutoffRangeLabel,
+            employees: site._count.users,
+            syncedEmployees: calcs.length,
+            grossPayroll,
+            allowanceAmount,
+            deductionsAmount,
+            netPayroll,
+            status,
+            lockedAt: period?.lockedAt ? period.lockedAt.toISOString() : null,
+            issueCount: issues.length,
+            unacknowledgedIssueCount: unacknowledgedCount,
+          }
+        }),
+      )
+      rows.push(...batchRows)
+    }
 
     return NextResponse.json({ sites: rows })
   } catch (err) {
@@ -116,7 +142,12 @@ export async function POST(req: NextRequest) {
   const { error, user } = await requirePayrollAccess()
   if (error || !user) return error!
 
-  const body = (await req.json().catch(() => ({}))) as { monthKey?: string }
+  const rawBody = await req.json().catch(() => ({}))
+  const bodyObj = rawBody && typeof rawBody === 'object' ? (rawBody as { monthKey?: unknown }) : {}
+  const monthKey = typeof bodyObj.monthKey === 'string' ? bodyObj.monthKey : null
+  if (monthKey !== null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(monthKey)) {
+    return NextResponse.json({ error: 'Invalid monthKey' }, { status: 400 })
+  }
 
   try {
     const sites = await prisma.site.findMany({ select: { id: true, code: true } })
@@ -127,7 +158,7 @@ export async function POST(req: NextRequest) {
       try {
         await syncSitePayrollCalculations({
           siteId: site.id,
-          monthKey: body.monthKey ?? null,
+          monthKey,
           actorId: user.id,
           actorName: user.name,
         })

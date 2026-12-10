@@ -48,30 +48,40 @@ export async function POST(
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }
 
-    const bonus = await prisma.payrollBonus.create({
-      data: {
-        userId: targetEmp.id,
-        payrollPeriodId: period.id,
-        type: 'manual',
-        amount: parsed.data.amount,
-        reason: parsed.data.reason,
-        status: 'approved',
-        approvedBy: user.id,
-        approvedAt: new Date(),
-        notes: parsed.data.category,
-      },
-    })
+    const bonus = await prisma.$transaction(async (tx) => {
+      const claimed = await tx.payrollPeriod.updateMany({
+        where: { id: period.id, lockedAt: null },
+        data: { updatedAt: new Date() },
+      })
+      if (claimed.count === 0) throw new Error('LOCKED')
 
-    await prisma.payrollAuditLog.create({
-      data: {
-        payrollPeriodId: period.id,
-        siteId,
-        userId: targetEmp.id,
-        actorId: user.id,
-        actorName: user.name,
-        action: 'ADD_ADJUSTMENT',
-        summary: `Menambah adjustment ${parsed.data.category} untuk ${targetEmp.name} sebesar Rp ${parsed.data.amount.toLocaleString('id-ID')} (${parsed.data.reason}).`,
-      },
+      const created = await tx.payrollBonus.create({
+        data: {
+          userId: targetEmp.id,
+          payrollPeriodId: period.id,
+          type: 'manual',
+          amount: parsed.data.amount,
+          reason: parsed.data.reason,
+          status: 'approved',
+          approvedBy: user.id,
+          approvedAt: new Date(),
+          notes: parsed.data.category,
+        },
+      })
+
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: period.id,
+          siteId,
+          userId: targetEmp.id,
+          actorId: user.id,
+          actorName: user.name,
+          action: 'ADD_ADJUSTMENT',
+          summary: `Menambah adjustment ${parsed.data.category} untuk ${targetEmp.name} sebesar Rp ${parsed.data.amount.toLocaleString('id-ID')} (${parsed.data.reason}).`,
+        },
+      })
+
+      return created
     })
 
     await syncSitePayrollCalculations({
@@ -83,6 +93,9 @@ export async function POST(
 
     return NextResponse.json({ adjustment: bonus }, { status: 201 })
   } catch (err) {
+    if (err instanceof Error && err.message === 'LOCKED') {
+      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
     console.error('[v0] Failed to add adjustment:', err)
     return NextResponse.json({ error: 'Failed to add adjustment' }, { status: 500 })
   }
@@ -100,13 +113,12 @@ export async function DELETE(
 
   const { siteId } = await context.params
   const id = req.nextUrl.searchParams.get('id')
-  const monthKey = req.nextUrl.searchParams.get('month')
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
   try {
     const bonus = await prisma.payrollBonus.findUnique({
       where: { id },
-      include: { payrollPeriod: { select: { id: true, siteId: true, lockedAt: true } } },
+      include: { payrollPeriod: { select: { id: true, siteId: true, lockedAt: true, month: true } } },
     })
     if (!bonus || bonus.payrollPeriod.siteId !== siteId) {
       return NextResponse.json({ error: 'Adjustment not found' }, { status: 404 })
@@ -117,28 +129,40 @@ export async function DELETE(
 
     const emp = await prisma.user.findUnique({ where: { id: bonus.userId }, select: { name: true } })
 
-    await prisma.payrollBonus.delete({ where: { id } })
-    await prisma.payrollAuditLog.create({
-      data: {
-        payrollPeriodId: bonus.payrollPeriodId,
-        siteId,
-        userId: bonus.userId,
-        actorId: user.id,
-        actorName: user.name,
-        action: 'DELETE_ADJUSTMENT',
-        summary: `Menghapus adjustment ${bonus.notes ?? 'bonus'} milik ${emp?.name ?? 'Karyawan'} (${bonus.reason}).`,
-      },
+    await prisma.$transaction(async (tx) => {
+      const claimed = await tx.payrollPeriod.updateMany({
+        where: { id: bonus.payrollPeriodId, lockedAt: null },
+        data: { updatedAt: new Date() },
+      })
+      if (claimed.count === 0) throw new Error('LOCKED')
+
+      await tx.payrollBonus.delete({ where: { id } })
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: bonus.payrollPeriodId,
+          siteId,
+          userId: bonus.userId,
+          actorId: user.id,
+          actorName: user.name,
+          action: 'DELETE_ADJUSTMENT',
+          summary: `Menghapus adjustment ${bonus.notes ?? 'bonus'} milik ${emp?.name ?? 'Karyawan'} (${bonus.reason}).`,
+        },
+      })
     })
 
+    const targetMonthKey = `${bonus.payrollPeriod.month.getUTCFullYear()}-${String(bonus.payrollPeriod.month.getUTCMonth() + 1).padStart(2, '0')}`
     await syncSitePayrollCalculations({
       siteId,
-      monthKey,
+      monthKey: targetMonthKey,
       actorId: user.id,
       actorName: user.name,
     })
 
     return NextResponse.json({ ok: true })
   } catch (err) {
+    if (err instanceof Error && err.message === 'LOCKED') {
+      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
     console.error('[v0] Failed to delete adjustment:', err)
     return NextResponse.json({ error: 'Failed to delete adjustment' }, { status: 500 })
   }

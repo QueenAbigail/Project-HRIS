@@ -332,9 +332,13 @@ export default function SitePayrollDetailsPage({
       'earningsAmount',
       'totalDeductions',
     ]
+    const safeCsv = (v: string) => {
+      const neutralized = /^[=+\-@\t\r]/.test(v.trimStart()) ? `'${v}` : v
+      return `"${neutralized.replace(/"/g, '""')}"`
+    }
     const rows = data.employees.map((e) => [
-      e.employeeCode ?? '',
-      `"${e.name.replace(/"/g, '""')}"`,
+      safeCsv(e.employeeCode ?? ''),
+      safeCsv(e.name),
       e.effectiveDays,
       e.presentDays,
       e.alphaDays,
@@ -353,6 +357,37 @@ export default function SitePayrollDetailsPage({
     URL.revokeObjectURL(url)
   }
 
+  const parseCsvLine = (line: string, delim: string): string[] => {
+    if (delim === '\t') {
+      return line.split('\t').map((c) => c.trim().replace(/^"|"$/g, '').replace(/""/g, '"'))
+    }
+    const cols: string[] = []
+    let cur = ''
+    let inQuotes = false
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i]
+      if (inQuotes) {
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"'
+          i++
+        } else if (ch === '"') {
+          inQuotes = false
+        } else {
+          cur += ch
+        }
+      } else if (ch === '"') {
+        inQuotes = true
+      } else if (ch === delim) {
+        cols.push(cur.trim())
+        cur = ''
+      } else {
+        cur += ch
+      }
+    }
+    cols.push(cur.trim())
+    return cols
+  }
+
   const handleImportSubmit = async () => {
     const lines = importText
       .split(/\r?\n/)
@@ -363,9 +398,9 @@ export default function SitePayrollDetailsPage({
       return
     }
     const delim = lines[0].includes('\t') ? '\t' : ','
-    const headers = lines[0].split(delim).map((h) => h.trim().replace(/^"|"$/g, ''))
+    const headers = parseCsvLine(lines[0], delim)
     const rows = lines.slice(1).map((line) => {
-      const cols = line.split(delim).map((c) => c.trim().replace(/^"|"$/g, ''))
+      const cols = parseCsvLine(line, delim)
       const obj: Record<string, string | number> = {}
       headers.forEach((h, idx) => {
         const val = cols[idx] ?? ''

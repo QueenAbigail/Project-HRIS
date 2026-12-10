@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
@@ -7,6 +8,10 @@ import {
   computePeriodWindow,
   ensureSitePeriod,
 } from '@/lib/payroll-engine'
+
+const lockSchema = z.object({
+  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+})
 
 export async function POST(
   req: NextRequest,
@@ -19,7 +24,11 @@ export async function POST(
   }
 
   const { siteId } = await context.params
-  const body = (await req.json().catch(() => ({}))) as { monthKey?: string }
+  const rawBody = await req.json().catch(() => ({}))
+  const parsed = lockSchema.safeParse(rawBody && typeof rawBody === 'object' ? rawBody : {})
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid input' }, { status: 400 })
+  }
 
   try {
     const site = await prisma.site.findUnique({
@@ -28,7 +37,7 @@ export async function POST(
     })
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
 
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: body.monthKey })
+    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
     const period = await ensureSitePeriod(site.id, window)
 
     if (period.lockedAt) {
@@ -48,9 +57,9 @@ export async function POST(
     }
 
     const now = new Date()
-    await prisma.$transaction([
-      prisma.payrollPeriod.update({
-        where: { id: period.id },
+    const locked = await prisma.$transaction(async (tx) => {
+      const claim = await tx.payrollPeriod.updateMany({
+        where: { id: period.id, lockedAt: null },
         data: {
           status: 'approved',
           approvedBy: user.id,
@@ -58,15 +67,17 @@ export async function POST(
           lockedBy: user.id,
           lockedAt: now,
         },
-      }),
-      prisma.payrollCalculation.updateMany({
+      })
+      if (claim.count === 0) return false
+
+      await tx.payrollCalculation.updateMany({
         where: { payrollPeriodId: period.id },
         data: {
           status: 'approved_for_payment',
           approvedAt: now,
         },
-      }),
-      prisma.payrollAuditLog.create({
+      })
+      await tx.payrollAuditLog.create({
         data: {
           payrollPeriodId: period.id,
           siteId: site.id,
@@ -75,8 +86,13 @@ export async function POST(
           action: 'FINALIZE_LOCK',
           summary: `Periode ${window.monthLabel} (${site.code}) di-Finalize & Lock oleh ${user.name}. Proteksi anti-backdate aktif.`,
         },
-      }),
-    ])
+      })
+      return true
+    })
+
+    if (!locked) {
+      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
 
     return NextResponse.json({ locked: true, lockedAt: now.toISOString() })
   } catch (err) {
