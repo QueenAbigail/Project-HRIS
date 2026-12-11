@@ -258,6 +258,7 @@ export async function syncSitePayrollCalculations(options: {
       bkoAssignments,
       shiftSwaps,
       holidays,
+      salaryBase,
       salaryRules,
       earningAssignments,
       deductionAssignments,
@@ -328,6 +329,13 @@ export async function syncSitePayrollCalculations(options: {
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { date: true, name: true },
+    }),
+    tx.salaryBase.findFirst({
+      where: {
+        siteId: site.id,
+        effectiveDate: { lte: window.endDate },
+      },
+      orderBy: { effectiveDate: 'desc' },
     }),
     tx.salaryRule.findMany({
       where: {
@@ -599,11 +607,24 @@ export async function syncSitePayrollCalculations(options: {
     const bkoDays = bkoDaysByUser.get(emp.id) ?? 0
     const bkoOtHours = bkoDays * 8
 
-    // Match SalaryRule by positionId
+    // Match SalaryRule by positionId, with fallback to site SalaryBase (Position Allowance defaults to 0)
+    const siteBaseWage = salaryBase ? Number(salaryBase.minimumWage) : 0
     const matchedSalaryRule = emp.positionId
       ? salaryRules.find((r) => r.positionId === emp.positionId)
       : undefined
-    const fullBaseSalary = matchedSalaryRule ? Number(matchedSalaryRule.baseSalary) : 0
+    const hasSalaryRuleOrBase = Boolean(matchedSalaryRule) || siteBaseWage > 0
+    const ruleBase = matchedSalaryRule
+      ? Number(matchedSalaryRule.minimumWage) > 0
+        ? Number(matchedSalaryRule.minimumWage)
+        : Math.max(0, Number(matchedSalaryRule.baseSalary) - Number(matchedSalaryRule.positionAllowance))
+      : 0
+    const fullBaseSalary = matchedSalaryRule
+      ? matchedSalaryRule.salaryBaseId === null
+        ? ruleBase
+        : siteBaseWage > 0
+          ? siteBaseWage
+          : ruleBase
+      : siteBaseWage
     const positionAllowance = matchedSalaryRule ? Number(matchedSalaryRule.positionAllowance) : 0
 
     // New Hire Prorate detection (joinDate inside cutoff range)
@@ -691,10 +712,10 @@ export async function syncSitePayrollCalculations(options: {
       baseSalary + positionAllowance + earningsAmount + overtimeEarnings + empBonuses.bonusTotal
     const netPay = Math.max(0, grossSalary - alphaDeduction - totalDeductions)
 
-    const needsHrAction = !hasSchedule || !matchedSalaryRule || isNewHire
+    const needsHrAction = !hasSchedule || !hasSalaryRuleOrBase || isNewHire
     const actionNotes: string[] = []
     if (!hasSchedule) actionNotes.push('Belum ada schedule di periode ini')
-    if (!matchedSalaryRule) actionNotes.push('Belum ada Position/Base Salary rule')
+    if (!hasSalaryRuleOrBase) actionNotes.push('Belum ada Position/Base Salary rule')
     if (isNewHire) actionNotes.push('New Hire Prorate — konfirmasi HR')
     if (swapNotesByUser.has(emp.id)) actionNotes.push(...(swapNotesByUser.get(emp.id) ?? []))
 
@@ -867,7 +888,7 @@ export async function buildSiteValidationIssues(
   periodNotes: string | null | undefined,
   db: Prisma.TransactionClient | typeof prisma = prisma,
 ): Promise<SiteValidationIssue[]> {
-  const [employees, schedules, attendances, salaryRules, calculations] = await Promise.all([
+  const [employees, schedules, attendances, salaryBase, salaryRules, calculations] = await Promise.all([
     db.user.findMany({
       where: { siteId, status: 'ACTIVE' },
       select: { id: true, name: true, positionId: true, joinDate: true },
@@ -886,6 +907,14 @@ export async function buildSiteValidationIssues(
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { date: true },
+    }),
+    db.salaryBase.findFirst({
+      where: {
+        siteId,
+        effectiveDate: { lte: window.endDate },
+      },
+      orderBy: { effectiveDate: 'desc' },
+      select: { id: true, minimumWage: true },
     }),
     db.salaryRule.findMany({
       where: {
@@ -981,12 +1010,14 @@ export async function buildSiteValidationIssues(
   }
 
   // 3. Missing Salary Rule (and not manually edited with >0 baseSalary)
+  const hasSiteBaseSalary = Boolean(salaryBase && Number(salaryBase.minimumWage) > 0)
   const salaryPosSet = new Set(salaryRules.map((r) => r.positionId))
   const calcMap = new Map(calculations.map((c) => [c.userId, c]))
   const noSalaryEmployees = employees.filter((e) => {
     const calc = calcMap.get(e.id)
     if (calc && calc.source !== 'auto' && Number(calc.baseSalary) > 0) return false
-    return !e.positionId || !salaryPosSet.has(e.positionId)
+    if (e.positionId && salaryPosSet.has(e.positionId)) return false
+    return !hasSiteBaseSalary
   })
   if (noSalaryEmployees.length > 0) {
     const ack = ackMap['MISSING_SALARY_RULE']

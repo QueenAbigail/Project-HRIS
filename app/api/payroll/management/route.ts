@@ -34,20 +34,38 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const sites = await prisma.site.findMany({
-      select: {
-        id: true,
-        name: true,
-        code: true,
-        cutoffDay: true,
-        _count: {
-          select: {
-            users: { where: { status: 'ACTIVE' } },
+    const [sites, baseUpdates, ruleUpdates] = await Promise.all([
+      prisma.site.findMany({
+        select: {
+          id: true,
+          name: true,
+          code: true,
+          cutoffDay: true,
+          _count: {
+            select: {
+              users: { where: { status: 'ACTIVE' } },
+            },
           },
         },
-      },
-      orderBy: { name: 'asc' },
-    })
+        orderBy: { name: 'asc' },
+      }),
+      prisma.salaryBase.groupBy({
+        by: ['siteId'],
+        _max: { updatedAt: true },
+      }),
+      prisma.salaryRule.groupBy({
+        by: ['siteId'],
+        _max: { updatedAt: true },
+      }),
+    ])
+
+    const salaryUpdatedBySite = new Map<string, number>()
+    for (const row of [...baseUpdates, ...ruleUpdates]) {
+      const ts = row._max.updatedAt?.getTime() ?? 0
+      if (ts > (salaryUpdatedBySite.get(row.siteId) ?? 0)) {
+        salaryUpdatedBySite.set(row.siteId, ts)
+      }
+    }
 
     const rows: Array<{
       siteId: string
@@ -77,31 +95,6 @@ export async function GET(req: NextRequest) {
       let period = await prisma.payrollPeriod.findUnique({
         where: { siteId_month: { siteId: site.id, month: window.monthDate } },
         include: {
-          calculations: {
-            select: {
-              grossSalary: true,
-              positionAllowance: true,
-              earningsAmount: true,
-              alphaDeduction: true,
-              totalDeductions: true,
-              netPay: true,
-              needsHrAction: true,
-            },
-          },
-        },
-      })
-
-      if (!period?.lockedAt && (!period || period.calculations.length === 0) && site._count.users > 0) {
-        await syncSitePayrollCalculations({
-          siteId: site.id,
-          monthKey: window.monthKey,
-          actorId: user.id,
-          actorName: user.name,
-          recordAuditLog: false,
-        })
-        period = await prisma.payrollPeriod.findUnique({
-          where: { siteId_month: { siteId: site.id, month: window.monthDate } },
-          include: {
             calculations: {
               select: {
                 grossSalary: true,
@@ -111,11 +104,45 @@ export async function GET(req: NextRequest) {
                 totalDeductions: true,
                 netPay: true,
                 needsHrAction: true,
+                calculatedAt: true,
               },
             },
           },
         })
-      }
+
+        const latestSalaryTs = salaryUpdatedBySite.get(site.id) ?? 0
+        const latestCalcTs = (period?.calculations ?? []).reduce(
+          (max, c) => Math.max(max, c.calculatedAt.getTime()),
+          0,
+        )
+        const isStaleSalary = latestSalaryTs > 0 && latestSalaryTs > latestCalcTs
+
+        if (!period?.lockedAt && site._count.users > 0 && (!period || period.calculations.length === 0 || isStaleSalary)) {
+          await syncSitePayrollCalculations({
+            siteId: site.id,
+            monthKey: window.monthKey,
+            actorId: user.id,
+            actorName: user.name,
+            recordAuditLog: false,
+          })
+          period = await prisma.payrollPeriod.findUnique({
+            where: { siteId_month: { siteId: site.id, month: window.monthDate } },
+            include: {
+              calculations: {
+                select: {
+                  grossSalary: true,
+                  positionAllowance: true,
+                  earningsAmount: true,
+                  alphaDeduction: true,
+                  totalDeductions: true,
+                  netPay: true,
+                  needsHrAction: true,
+                  calculatedAt: true,
+                },
+              },
+            },
+          })
+        }
 
       const calcs = period?.calculations ?? []
       const grossPayroll = calcs.reduce((sum, c) => sum + Number(c.grossSalary), 0)
