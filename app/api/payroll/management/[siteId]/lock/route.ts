@@ -85,6 +85,14 @@ export async function POST(
         return { status: 'already_locked' as const }
       }
 
+      const [activeEmployeesCount, calcCount] = await Promise.all([
+        tx.user.count({ where: { siteId: freshSite.id, status: 'ACTIVE' } }),
+        tx.payrollCalculation.count({ where: { payrollPeriodId: freshPeriod.id } }),
+      ])
+      if (activeEmployeesCount > 0 && calcCount === 0) {
+        return { status: 'not_synced' as const }
+      }
+
       const freshIssues = await buildSiteValidationIssues(freshSite.id, freshWindow, lockedCheck.notes, tx)
       const freshUnacknowledged = freshIssues.filter((i) => !i.acknowledged)
       if (freshUnacknowledged.length > 0) {
@@ -134,6 +142,12 @@ export async function POST(
     }
     if (outcome.status === 'already_locked') {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
+    if (outcome.status === 'not_synced') {
+      return NextResponse.json(
+        { error: 'Periode belum memiliki perhitungan gaji. Jalankan Sync App terlebih dahulu sebelum Finalize & Lock.' },
+        { status: 409 },
+      )
     }
     if (outcome.status === 'unacknowledged') {
       return NextResponse.json(

@@ -35,21 +35,21 @@ export async function POST(
   }
 
   try {
-    const [site, targetEmp] = await Promise.all([
-      prisma.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
-      prisma.user.findUnique({ where: { id: parsed.data.userId }, select: { id: true, name: true, siteId: true } }),
-    ])
-    if (!site || !targetEmp || targetEmp.siteId !== siteId) {
-      return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
-    }
-
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
-    const period = await ensureSitePeriod(site.id, window)
-    if (period.lockedAt) {
-      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
-    }
-
     const bonus = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
+      const [site, targetEmp] = await Promise.all([
+        tx.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
+        tx.user.findUnique({ where: { id: parsed.data.userId }, select: { id: true, name: true, siteId: true } }),
+      ])
+      if (!site || !targetEmp || targetEmp.siteId !== siteId) {
+        throw new Error('NOT_FOUND')
+      }
+
+      const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+      const period = await ensureSitePeriod(site.id, window, tx)
+
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
       const claimed = await tx.payrollPeriod.updateMany({
         where: { id: period.id, lockedAt: null },
         data: { updatedAt: new Date() },
@@ -128,6 +128,9 @@ export async function POST(
 
     return NextResponse.json({ adjustment: bonus }, { status: 201 })
   } catch (err) {
+    if (err instanceof Error && err.message === 'NOT_FOUND') {
+      return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
+    }
     if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }
@@ -151,20 +154,23 @@ export async function DELETE(
   if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 })
 
   try {
-    const bonus = await prisma.payrollBonus.findUnique({
-      where: { id },
-      include: { payrollPeriod: { select: { id: true, siteId: true, lockedAt: true, month: true } } },
-    })
-    if (!bonus || bonus.payrollPeriod.siteId !== siteId) {
-      return NextResponse.json({ error: 'Adjustment not found' }, { status: 404 })
-    }
-    if (bonus.payrollPeriod.lockedAt) {
-      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
-    }
-
-    const emp = await prisma.user.findUnique({ where: { id: bonus.userId }, select: { name: true } })
-
     await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
+      const bonus = await tx.payrollBonus.findUnique({
+        where: { id },
+        include: { payrollPeriod: { select: { id: true, siteId: true, lockedAt: true, month: true } } },
+      })
+      if (!bonus || bonus.payrollPeriod.siteId !== siteId) {
+        throw new Error('NOT_FOUND')
+      }
+      if (bonus.payrollPeriod.lockedAt) {
+        throw new Error('LOCKED')
+      }
+
+      const emp = await tx.user.findUnique({ where: { id: bonus.userId }, select: { name: true } })
+
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${bonus.payrollPeriodId} FOR UPDATE`
       const claimed = await tx.payrollPeriod.updateMany({
         where: { id: bonus.payrollPeriodId, lockedAt: null },
         data: { updatedAt: new Date() },
@@ -235,6 +241,9 @@ export async function DELETE(
 
     return NextResponse.json({ ok: true })
   } catch (err) {
+    if (err instanceof Error && err.message === 'NOT_FOUND') {
+      return NextResponse.json({ error: 'Adjustment not found' }, { status: 404 })
+    }
     if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
     }
