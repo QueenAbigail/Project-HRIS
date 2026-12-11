@@ -4,7 +4,6 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
-  buildSiteValidationIssues,
   computePeriodWindow,
   ensureSitePeriod,
   isValidMonthKey,
@@ -26,8 +25,8 @@ async function requirePayrollAccess() {
 }
 
 export async function GET(req: NextRequest) {
-  const { error } = await requirePayrollAccess()
-  if (error) return error
+  const { error, user } = await requirePayrollAccess()
+  if (error || !user) return error!
 
   const monthParam = req.nextUrl.searchParams.get('month') // optional YYYY-MM
   if (monthParam && !isValidMonthKey(monthParam)) {
@@ -65,80 +64,100 @@ export async function GET(req: NextRequest) {
       allowanceAmount: number
       deductionsAmount: number
       netPayroll: number
-      status: 'locked' | 'draft' | 'not_synced'
+      status: 'locked' | 'draft' | 'ongoing'
       lockedAt: string | null
       issueCount: number
       unacknowledgedIssueCount: number
     }> = []
 
-    const BATCH_SIZE = 5
-    for (let i = 0; i < sites.length; i += BATCH_SIZE) {
-      const batch = sites.slice(i, i + BATCH_SIZE)
-      const batchRows = await Promise.all(
-        batch.map(async (site) => {
-          const window = computePeriodWindow(site.cutoffDay, { monthKey: monthParam })
-          const period = await prisma.payrollPeriod.findUnique({
-            where: { siteId_month: { siteId: site.id, month: window.monthDate } },
-            include: {
-              calculations: {
-                select: {
-                  grossSalary: true,
-                  positionAllowance: true,
-                  earningsAmount: true,
-                  alphaDeduction: true,
-                  totalDeductions: true,
-                  netPay: true,
-                  needsHrAction: true,
-                },
+    const todayDay = new Date().getUTCDate()
+
+    for (const site of sites) {
+      const window = computePeriodWindow(site.cutoffDay, { monthKey: monthParam })
+      let period = await prisma.payrollPeriod.findUnique({
+        where: { siteId_month: { siteId: site.id, month: window.monthDate } },
+        include: {
+          calculations: {
+            select: {
+              grossSalary: true,
+              positionAllowance: true,
+              earningsAmount: true,
+              alphaDeduction: true,
+              totalDeductions: true,
+              netPay: true,
+              needsHrAction: true,
+            },
+          },
+        },
+      })
+
+      if (!period?.lockedAt && (!period || period.calculations.length === 0) && site._count.users > 0) {
+        await syncSitePayrollCalculations({
+          siteId: site.id,
+          monthKey: window.monthKey,
+          actorId: user.id,
+          actorName: user.name,
+          recordAuditLog: false,
+        })
+        period = await prisma.payrollPeriod.findUnique({
+          where: { siteId_month: { siteId: site.id, month: window.monthDate } },
+          include: {
+            calculations: {
+              select: {
+                grossSalary: true,
+                positionAllowance: true,
+                earningsAmount: true,
+                alphaDeduction: true,
+                totalDeductions: true,
+                netPay: true,
+                needsHrAction: true,
               },
             },
-          })
+          },
+        })
+      }
 
-          const calcs = period?.calculations ?? []
-          const grossPayroll = calcs.reduce((sum, c) => sum + Number(c.grossSalary), 0)
-          const allowanceAmount = calcs.reduce(
-            (sum, c) => sum + Number(c.positionAllowance) + Number(c.earningsAmount),
-            0,
-          )
-          const deductionsAmount = calcs.reduce(
-            (sum, c) => sum + Number(c.alphaDeduction) + Number(c.totalDeductions),
-            0,
-          )
-          const netPayroll = calcs.reduce((sum, c) => sum + Number(c.netPay), 0)
-
-          const issues = await buildSiteValidationIssues(site.id, window, period?.notes)
-          const unacknowledgedCount = issues.filter((i) => !i.acknowledged).length
-
-          const isLocked = Boolean(period?.lockedAt)
-          const status: 'locked' | 'draft' | 'not_synced' = isLocked
-            ? 'locked'
-            : calcs.length > 0
-              ? 'draft'
-              : 'not_synced'
-
-          return {
-            siteId: site.id,
-            siteName: site.name,
-            siteCode: site.code,
-            cutoffDay: normalizeCutoffDay(site.cutoffDay),
-            cutoffLabel: window.cutoffLabel,
-            monthKey: window.monthKey,
-            monthLabel: window.monthLabel,
-            cutoffRange: window.cutoffRangeLabel,
-            employees: site._count.users,
-            syncedEmployees: calcs.length,
-            grossPayroll,
-            allowanceAmount,
-            deductionsAmount,
-            netPayroll,
-            status,
-            lockedAt: period?.lockedAt ? period.lockedAt.toISOString() : null,
-            issueCount: issues.length,
-            unacknowledgedIssueCount: unacknowledgedCount,
-          }
-        }),
+      const calcs = period?.calculations ?? []
+      const grossPayroll = calcs.reduce((sum, c) => sum + Number(c.grossSalary), 0)
+      const allowanceAmount = calcs.reduce(
+        (sum, c) => sum + Number(c.positionAllowance) + Number(c.earningsAmount),
+        0,
       )
-      rows.push(...batchRows)
+      const deductionsAmount = calcs.reduce(
+        (sum, c) => sum + Number(c.alphaDeduction) + Number(c.totalDeductions),
+        0,
+      )
+      const netPayroll = calcs.reduce((sum, c) => sum + Number(c.netPay), 0)
+      const needsActionCount = calcs.filter((c) => c.needsHrAction).length
+
+      const isLocked = Boolean(period?.lockedAt)
+      const normalizedCutoff = normalizeCutoffDay(site.cutoffDay)
+      const status: 'locked' | 'draft' | 'ongoing' = isLocked
+        ? 'locked'
+        : normalizedCutoff === 'end_of_month' && todayDay >= 27
+          ? 'draft'
+          : 'ongoing'
+
+      rows.push({
+        siteId: site.id,
+        siteName: site.name,
+        siteCode: site.code,
+        cutoffDay: normalizedCutoff,
+        cutoffLabel: window.cutoffLabel,
+        monthKey: window.monthKey,
+        monthLabel: window.monthLabel,
+        cutoffRange: window.cutoffRangeLabel,
+        employees: site._count.users,
+        syncedEmployees: calcs.length,
+        grossPayroll,
+        allowanceAmount,
+        deductionsAmount,
+        netPayroll,
+        status,
+        lockedAt: period?.lockedAt ? period.lockedAt.toISOString() : null,
+        issueCount: needsActionCount,
+        unacknowledgedIssueCount: needsActionCount,
+      })
     }
 
     return NextResponse.json({ sites: rows })

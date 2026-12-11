@@ -19,6 +19,7 @@ const importRowSchema = z.object({
 
 const importPayloadSchema = z.object({
   monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
+  strategy: z.enum(['keep_edited', 'overwrite_all']).default('keep_edited'),
   rows: z.array(importRowSchema).min(1).max(1000),
 })
 
@@ -39,7 +40,7 @@ export async function POST(
   }
 
   try {
-    const { importedCount, skippedCount } = await prisma.$transaction(
+    const { importedCount, preservedCount, skippedCount } = await prisma.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
 
@@ -113,6 +114,7 @@ export async function POST(
         }
 
         let imported = 0
+        let preserved = 0
         let skipped = 0
         const seenUserIds = new Set<string>()
 
@@ -132,6 +134,11 @@ export async function POST(
           const existing = await tx.payrollCalculation.findUnique({
             where: { userId_payrollPeriodId: { userId: matched.id, payrollPeriodId: period.id } },
           })
+
+          if (parsed.data.strategy === 'keep_edited' && existing?.source === 'edited') {
+            preserved += 1
+            continue
+          }
 
           const matchedRule =
             salaryRules.find((r) => r.positionId === matched.positionId) ??
@@ -219,16 +226,16 @@ export async function POST(
             actorId: user.id,
             actorName: user.name,
             action: 'EXCEL_IMPORT',
-            summary: `Import Excel/CSV untuk ${site.code}: ${imported} karyawan diperbarui (source = excel)${skipped > 0 ? `, ${skipped} baris tidak cocok` : ''}.`,
+            summary: `Import Excel/CSV (${parsed.data.strategy === 'keep_edited' ? 'Pertahankan Edit Manual' : 'Timpa Semua'}) untuk ${site.code}: ${imported} karyawan diperbarui${preserved > 0 ? `, ${preserved} edit manual dipertahankan` : ''}${skipped > 0 ? `, ${skipped} baris tidak cocok` : ''}.`,
           },
         })
 
-        return { importedCount: imported, skippedCount: skipped }
+        return { importedCount: imported, preservedCount: preserved, skippedCount: skipped }
       },
       { timeout: 30000 },
     )
 
-    return NextResponse.json({ importedCount, skippedCount })
+    return NextResponse.json({ importedCount, preservedCount, skippedCount })
   } catch (err) {
     if (err instanceof Error && err.message === 'SITE_NOT_FOUND') {
       return NextResponse.json({ error: 'Site not found' }, { status: 404 })

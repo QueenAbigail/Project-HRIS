@@ -226,6 +226,7 @@ export async function syncSitePayrollCalculations(options: {
   actorId?: string | null
   actorName?: string | null
   forceOverwriteEdited?: boolean
+  recordAuditLog?: boolean
   tx?: Prisma.TransactionClient
 }) {
   const runInTx = async (tx: Prisma.TransactionClient) => {
@@ -751,30 +752,100 @@ export async function syncSitePayrollCalculations(options: {
     let txSyncedCount = 0
     const txSkippedProtectedCount = skippedProtectedCount
 
+    const toCreate: Array<{
+      userId: string
+      payrollPeriodId: string
+      effectiveDays: number
+      presentDays: number
+      alphaDays: number
+      alphaDeduction: number
+      baseSalary: number
+      positionAllowance: number
+      earningsAmount: number
+      overtimeEarnings: number
+      bonusAmount: number
+      totalDeductions: number
+      grossSalary: number
+      netPay: number
+      earningsSnapshot: Prisma.InputJsonValue
+      deductionsSnapshot: Prisma.InputJsonValue
+      overtimeSnapshot: Prisma.InputJsonValue
+      source: string
+      isNewHire: boolean
+      needsHrAction: boolean
+      hrActionNote: string | null
+      calculatedAt: Date
+    }> = []
+
+    const toUpdate: typeof pendingUpserts = []
+
     for (const item of pendingUpserts) {
-      await tx.payrollCalculation.upsert({
-        where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
-        create: {
+      const existing = existingMap.get(item.userId)
+      if (!existing) {
+        toCreate.push({
           userId: item.userId,
           payrollPeriodId: period.id,
           ...item.payload,
-        },
-        update: item.payload,
-      })
+        })
+        txSyncedCount += 1
+        continue
+      }
+
+      const p = item.payload
+      const unchanged =
+        existing.source === 'auto' &&
+        existing.effectiveDays === p.effectiveDays &&
+        existing.presentDays === p.presentDays &&
+        existing.alphaDays === p.alphaDays &&
+        Number(existing.alphaDeduction) === p.alphaDeduction &&
+        Number(existing.baseSalary) === p.baseSalary &&
+        Number(existing.positionAllowance) === p.positionAllowance &&
+        Number(existing.earningsAmount) === p.earningsAmount &&
+        Number(existing.overtimeEarnings) === p.overtimeEarnings &&
+        Number(existing.bonusAmount) === p.bonusAmount &&
+        Number(existing.totalDeductions) === p.totalDeductions &&
+        Number(existing.grossSalary) === p.grossSalary &&
+        Number(existing.netPay) === p.netPay &&
+        existing.isNewHire === p.isNewHire &&
+        existing.needsHrAction === p.needsHrAction &&
+        existing.hrActionNote === p.hrActionNote
+
+      if (!unchanged) {
+        toUpdate.push(item)
+      }
       txSyncedCount += 1
     }
 
-    await tx.payrollAuditLog.create({
-      data: {
-        payrollPeriodId: period.id,
-        siteId: site.id,
-        actorId: options.actorId ?? null,
-        actorName: options.actorName ?? 'System',
-        action: 'SYNC_AUTO',
-        summary: `Sync App ${site.code} (${window.monthLabel}): ${txSyncedCount} karyawan dihitung ulang${txSkippedProtectedCount > 0 ? `, ${txSkippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
-        details: { syncedCount: txSyncedCount, skippedProtectedCount: txSkippedProtectedCount, monthKey: window.monthKey },
-      },
-    })
+    if (toCreate.length > 0) {
+      await tx.payrollCalculation.createMany({ data: toCreate })
+    }
+
+    const UPDATE_BATCH = 20
+    for (let i = 0; i < toUpdate.length; i += UPDATE_BATCH) {
+      const chunk = toUpdate.slice(i, i + UPDATE_BATCH)
+      await Promise.all(
+        chunk.map((item) =>
+          tx.payrollCalculation.update({
+            where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
+            data: item.payload,
+          }),
+        ),
+      )
+    }
+
+    if (options.recordAuditLog !== false) {
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: period.id,
+          siteId: site.id,
+          actorId: options.actorId ?? null,
+          actorName: options.actorName ?? 'System',
+          action: 'SYNC_AUTO',
+          summary: `Sync App ${site.code} (${window.monthLabel}): ${txSyncedCount} karyawan dihitung ulang${txSkippedProtectedCount > 0 ? `, ${txSkippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
+          details: { syncedCount: txSyncedCount, skippedProtectedCount: txSkippedProtectedCount, monthKey: window.monthKey },
+        },
+      })
+    }
 
     return {
       period,

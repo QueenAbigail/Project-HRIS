@@ -45,15 +45,13 @@ export async function GET(
     const window = computePeriodWindow(site.cutoffDay, { monthKey })
     let period = await ensureSitePeriod(site.id, window)
 
-    const existingCount = await prisma.payrollCalculation.count({
-      where: { payrollPeriodId: period.id },
-    })
-    if (existingCount === 0 && !period.lockedAt) {
+    if (!period.lockedAt) {
       const synced = await syncSitePayrollCalculations({
         siteId: site.id,
         monthKey: window.monthKey,
         actorId: user.id,
         actorName: user.name,
+        recordAuditLog: false,
       })
       period = synced.period
     }

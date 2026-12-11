@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, ensureSitePeriod, isValidMonthKey } from '@/lib/payroll-engine'
+import { computePeriodWindow, ensureSitePeriod, isValidMonthKey, syncSitePayrollCalculations } from '@/lib/payroll-engine'
 
 const editEmployeeSchema = z.object({
   monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
@@ -156,5 +156,84 @@ export async function PATCH(
     }
     console.error('[v0] Failed to edit employee payroll:', err)
     return NextResponse.json({ error: 'Failed to update employee payroll' }, { status: 500 })
+  }
+}
+
+export async function DELETE(
+  req: NextRequest,
+  context: { params: Promise<{ siteId: string; userId: string }> },
+) {
+  const user = await getCurrentUser()
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  if (!canManagePayroll(user.role)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+  }
+
+  const { siteId, userId } = await context.params
+  const monthKey = req.nextUrl.searchParams.get('month')
+  if (monthKey && !isValidMonthKey(monthKey)) {
+    return NextResponse.json({ error: 'Invalid month parameter' }, { status: 400 })
+  }
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
+
+      const [site, targetEmp] = await Promise.all([
+        tx.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
+        tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, siteId: true } }),
+      ])
+      if (!site || !targetEmp || targetEmp.siteId !== siteId) {
+        throw new Error('NOT_FOUND')
+      }
+
+      const window = computePeriodWindow(site.cutoffDay, { monthKey })
+      const period = await ensureSitePeriod(site.id, window, tx)
+
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
+      const claimed = await tx.payrollPeriod.updateMany({
+        where: { id: period.id, lockedAt: null },
+        data: { updatedAt: new Date() },
+      })
+      if (claimed.count === 0) {
+        throw new Error('LOCKED')
+      }
+
+      await tx.payrollCalculation.deleteMany({
+        where: { userId, payrollPeriodId: period.id },
+      })
+
+      await syncSitePayrollCalculations({
+        siteId,
+        monthKey: window.monthKey,
+        actorId: user.id,
+        actorName: user.name,
+        recordAuditLog: false,
+        tx,
+      })
+
+      await tx.payrollAuditLog.create({
+        data: {
+          payrollPeriodId: period.id,
+          siteId,
+          userId,
+          actorId: user.id,
+          actorName: user.name,
+          action: 'RESET_TO_AUTO',
+          summary: `Reset payroll ${targetEmp.name} kembali ke perhitungan otomatis absensi & jadwal.`,
+        },
+      })
+    })
+
+    return NextResponse.json({ ok: true })
+  } catch (err) {
+    if (err instanceof Error && err.message === 'NOT_FOUND') {
+      return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
+    }
+    if (err instanceof Error && err.message === 'LOCKED') {
+      return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })
+    }
+    console.error('[v0] Failed to reset employee payroll:', err)
+    return NextResponse.json({ error: 'Failed to reset employee payroll' }, { status: 500 })
   }
 }
