@@ -42,14 +42,14 @@ export async function PATCH(
         })
         if (!site) throw new Error('SITE_NOT_FOUND')
 
-        const currentWindow = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
         const window = computePeriodWindow(parsed.data.cutoffDay, { monthKey: parsed.data.monthKey })
+        const cutoffChanged = site.cutoffDay !== parsed.data.cutoffDay
 
         const lockedAnyPeriod = await tx.payrollPeriod.findFirst({
           where: { siteId, lockedAt: { not: null } },
           select: { id: true },
         })
-        if (lockedAnyPeriod && site.cutoffDay !== parsed.data.cutoffDay) {
+        if (lockedAnyPeriod && cutoffChanged) {
           throw new Error('LOCKED_HISTORICAL')
         }
 
@@ -57,6 +57,7 @@ export async function PATCH(
           where: { siteId, lockedAt: null },
           select: { id: true, month: true },
         })
+        const periodIdsToResync: Array<{ id: string; monthKey: string }> = []
         for (const p of unlockedPeriods) {
           const pMonthKey = `${p.month.getUTCFullYear()}-${String(p.month.getUTCMonth() + 1).padStart(2, '0')}`
           const pWin = computePeriodWindow(parsed.data.cutoffDay, { monthKey: pMonthKey })
@@ -64,6 +65,15 @@ export async function PATCH(
             where: { id: p.id },
             data: { startDate: pWin.startDate, endDate: pWin.endDate },
           })
+          const isTarget = p.month.getTime() === window.monthDate.getTime()
+          if (isTarget) {
+            periodIdsToResync.push({ id: p.id, monthKey: pMonthKey })
+          } else if (cutoffChanged) {
+            const calcCount = await tx.payrollCalculation.count({ where: { payrollPeriodId: p.id } })
+            if (calcCount > 0) {
+              periodIdsToResync.push({ id: p.id, monthKey: pMonthKey })
+            }
+          }
         }
 
         const updated = await tx.site.update({
@@ -87,10 +97,10 @@ export async function PATCH(
           },
         })
 
-        if (targetPeriod) {
+        for (const p of periodIdsToResync) {
           await syncSitePayrollCalculations({
             siteId,
-            monthKey: window.monthKey,
+            monthKey: p.monthKey,
             actorId: user.id,
             actorName: user.name,
             tx,
