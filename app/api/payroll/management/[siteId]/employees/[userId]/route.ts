@@ -3,13 +3,18 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, ensureSitePeriod, isValidMonthKey, syncSitePayrollCalculations } from '@/lib/payroll-engine'
+import {
+  ensureSitePeriod,
+  isValidMonthKey,
+  resolveSitePeriodWindow,
+  syncSitePayrollCalculations,
+} from '@/lib/payroll-engine'
 
 const editEmployeeSchema = z.object({
   monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
-  effectiveDays: z.number().int().min(0).max(31),
-  presentDays: z.number().int().min(0).max(31),
-  alphaDays: z.number().int().min(0).max(31),
+  effectiveDays: z.number().int().min(0).max(62),
+  presentDays: z.number().int().min(0).max(62),
+  alphaDays: z.number().int().min(0).max(62),
   baseSalary: z.number().min(0),
   positionAllowance: z.number().min(0),
   earningsAmount: z.number().min(0),
@@ -51,7 +56,10 @@ export async function PATCH(
         throw new Error('NOT_FOUND')
       }
 
-      const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+      const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+        monthKey: parsed.data.monthKey,
+        db: tx,
+      })
       const period = await ensureSitePeriod(site.id, window, tx)
 
       await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
@@ -187,7 +195,10 @@ export async function DELETE(
         throw new Error('NOT_FOUND')
       }
 
-      const window = computePeriodWindow(site.cutoffDay, { monthKey })
+      const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+        monthKey,
+        db: tx,
+      })
       const period = await ensureSitePeriod(site.id, window, tx)
 
       await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`

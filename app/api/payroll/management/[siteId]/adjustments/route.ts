@@ -4,9 +4,9 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
-  computePeriodWindow,
   ensureSitePeriod,
   isValidMonthKey,
+  resolveSitePeriodWindow,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
 
@@ -46,7 +46,10 @@ export async function POST(
         throw new Error('NOT_FOUND')
       }
 
-      const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+      const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+        monthKey: parsed.data.monthKey,
+        db: tx,
+      })
       const period = await ensureSitePeriod(site.id, window, tx)
 
       await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`

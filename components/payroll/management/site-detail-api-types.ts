@@ -88,6 +88,7 @@ export interface SiteAdjustmentItem {
 export interface SiteIssueItem {
   id: string
   code:
+    | 'CUTOFF_TRANSITION'
     | 'SITE_SCHEDULE_GAP'
     | 'MISSING_EMPLOYEE_SCHEDULE'
     | 'MISSING_SALARY_RULE'
@@ -124,6 +125,10 @@ export interface SiteDetailResponse {
     monthLabel: string
     cutoffRange: string
     cutoffLabel: string
+    cutoffDay: CutoffDayValue
+    prevCutoffDay: CutoffDayValue
+    prevEndDateIso: string | null
+    followPrevCutoff: boolean
     status: string
     isLocked: boolean
     lockedBy: string | null

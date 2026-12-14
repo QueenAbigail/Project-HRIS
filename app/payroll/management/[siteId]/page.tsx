@@ -32,6 +32,7 @@ import {
 } from '@/components/ui/select'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import {
@@ -60,8 +61,7 @@ import { cn, formatCurrency } from '@/lib/utils'
 import {
   CUTOFF_NUMERIC_DAYS,
   formatCutoffLabel,
-  formatCutoffRange,
-  resolveCutoffMonthDates,
+  previewStitchedCutoffRange,
 } from '@/lib/payroll-cutoff'
 import { SiteRulesTab } from '@/components/payroll/management/site-rules-tab'
 import { SiteAdjustmentsTab } from '@/components/payroll/management/site-adjustments-tab'
@@ -109,12 +109,15 @@ interface ParsedImportRow {
   totalDeductions?: number
 }
 
-function previewCutoffWindow(cutoffDay: CutoffDayValue, monthKey: string): string {
+function previewCutoffWindow(
+  cutoffDay: CutoffDayValue,
+  monthKey: string,
+  prevEndDateIso?: string | null,
+): { rangeLabel: string; isStitchedTransition: boolean; totalDays: number } {
   try {
-    const { startDate, endDate } = resolveCutoffMonthDates(cutoffDay, { monthKey })
-    return formatCutoffRange(startDate, endDate)
+    return previewStitchedCutoffRange(cutoffDay, monthKey, prevEndDateIso)
   } catch {
-    return '-'
+    return { rangeLabel: '-', isStitchedTransition: false, totalDays: 0 }
   }
 }
 
@@ -186,6 +189,7 @@ export default function SitePayrollDetailsPage({
   // Set Cut-Off modal
   const [cutoffDialogOpen, setCutoffDialogOpen] = useState(false)
   const [draftCutoff, setDraftCutoff] = useState<CutoffDayValue>('end_of_month')
+  const [draftFollowPrev, setDraftFollowPrev] = useState(true)
   const [savingCutoff, setSavingCutoff] = useState(false)
 
   // Excel/CSV Import modal
@@ -377,7 +381,11 @@ export default function SitePayrollDetailsPage({
       const res = await fetch(`/api/payroll/management/${siteId}/cutoff`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cutoffDay: draftCutoff, monthKey: data.period.monthKey }),
+        body: JSON.stringify({
+          cutoffDay: draftCutoff,
+          followPrevCutoff: draftFollowPrev,
+          monthKey: data.period.monthKey,
+        }),
       })
       const json = await res.json()
       if (!res.ok) throw new Error(json.error ?? 'Gagal menyimpan cut-off')
@@ -659,7 +667,8 @@ export default function SitePayrollDetailsPage({
           <Button
             variant="outline"
             onClick={() => {
-              setDraftCutoff(data.site.cutoffDay)
+              setDraftCutoff(data.period.cutoffDay)
+              setDraftFollowPrev(data.period.followPrevCutoff)
               setCutoffDialogOpen(true)
             }}
           >
@@ -1578,11 +1587,26 @@ export default function SitePayrollDetailsPage({
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3.5 py-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <Label>Tanggal Cut-Off</Label>
-              <span className="text-xs font-medium text-muted-foreground">
-                Pilihan: <span className="text-foreground">{formatCutoffLabel(draftCutoff)}</span>
-              </span>
+              <div className="flex items-center gap-2">
+                <Switch
+                  id="follow-prev-cutoff"
+                  checked={draftFollowPrev}
+                  onCheckedChange={(checked) => {
+                    setDraftFollowPrev(checked)
+                    if (checked) {
+                      setDraftCutoff(data.period.prevCutoffDay)
+                    }
+                  }}
+                />
+                <Label
+                  htmlFor="follow-prev-cutoff"
+                  className="cursor-pointer text-xs font-normal text-muted-foreground"
+                >
+                  Sama dengan bulan sebelumnya
+                </Label>
+              </div>
             </div>
             <div
               role="group"
@@ -1596,7 +1620,10 @@ export default function SitePayrollDetailsPage({
                     key={day}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setDraftCutoff(day)}
+                    onClick={() => {
+                      setDraftCutoff(day)
+                      setDraftFollowPrev(false)
+                    }}
                     className={cn(
                       'flex h-10 items-center justify-center rounded-md border text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                       selected
@@ -1611,7 +1638,10 @@ export default function SitePayrollDetailsPage({
               <button
                 type="button"
                 aria-pressed={draftCutoff === 'end_of_month'}
-                onClick={() => setDraftCutoff('end_of_month')}
+                onClick={() => {
+                  setDraftCutoff('end_of_month')
+                  setDraftFollowPrev(false)
+                }}
                 className={cn(
                   'flex h-10 flex-col items-center justify-center rounded-md border px-1 text-center text-[10px] font-semibold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                   draftCutoff === 'end_of_month'
@@ -1623,17 +1653,32 @@ export default function SitePayrollDetailsPage({
                 <span>Date</span>
               </button>
             </div>
-            <div className="flex flex-col gap-1 rounded-lg border bg-muted/20 p-3 text-xs">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted-foreground">Rentang {data.period.monthLabel}:</span>
-                <span className="font-semibold tabular-nums">
-                  {previewCutoffWindow(draftCutoff, data.period.monthKey)}
-                </span>
-              </div>
-              <p className="text-[11px] leading-snug text-muted-foreground">
-                Default End Date: 1 - akhir bulan. Cut-off 29 mengikuti tanggal terakhir Februari (28 atau 29 saat kabisat).
-              </p>
-            </div>
+            {(() => {
+              const preview = previewCutoffWindow(
+                draftCutoff,
+                data.period.monthKey,
+                data.period.prevEndDateIso,
+              )
+              return (
+                <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted-foreground">
+                      Rentang {data.period.monthLabel} ({formatCutoffLabel(draftCutoff)}):
+                    </span>
+                    <span className="font-semibold tabular-nums">{preview.rangeLabel}</span>
+                  </div>
+                  {preview.isStitchedTransition ? (
+                    <p className="text-[11px] leading-snug text-amber-700 dark:text-amber-400">
+                      Menyambung otomatis dari akhir periode sebelumnya ({preview.totalDays} hari) tanpa hari terlewat atau ganda. Warning akan muncul di Issues &amp; Validation untuk dicek ulang HR.
+                    </p>
+                  ) : (
+                    <p className="text-[11px] leading-snug text-muted-foreground">
+                      Default End Date: 1 - akhir bulan. Cut-off 29 mengikuti tanggal terakhir Februari (28 atau 29 saat kabisat).
+                    </p>
+                  )}
+                </div>
+              )
+            })()}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setCutoffDialogOpen(false)}>

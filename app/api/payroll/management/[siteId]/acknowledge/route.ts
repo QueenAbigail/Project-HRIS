@@ -4,15 +4,16 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
-  computePeriodWindow,
   ensureSitePeriod,
   parsePeriodNotesMeta,
+  resolveSitePeriodWindow,
 } from '@/lib/payroll-engine'
 
 const ackSchema = z.object({
   issueIds: z
     .array(
       z.enum([
+        'CUTOFF_TRANSITION',
         'SITE_SCHEDULE_GAP',
         'MISSING_EMPLOYEE_SCHEDULE',
         'MISSING_SALARY_RULE',
@@ -47,7 +48,9 @@ export async function POST(
     })
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
 
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+    const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+      monthKey: parsed.data.monthKey,
+    })
     const period = await ensureSitePeriod(site.id, window)
     if (period.lockedAt) {
       return NextResponse.json(

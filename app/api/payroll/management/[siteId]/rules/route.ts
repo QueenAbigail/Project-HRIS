@@ -4,8 +4,8 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
-  computePeriodWindow,
   isValidMonthKey,
+  resolveSitePeriodWindow,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
 
@@ -40,7 +40,9 @@ export async function POST(
     })
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
 
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+    const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+      monthKey: parsed.data.monthKey,
+    })
     const { kind, ruleId, enabled, positionId } = parsed.data
 
     await prisma.$transaction(async (tx) => {

@@ -4,10 +4,9 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
-  computePeriodWindow,
   ensureSitePeriod,
   isValidMonthKey,
-  normalizeCutoffDay,
+  resolveSitePeriodWindow,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
 
@@ -102,7 +101,9 @@ export async function GET(req: NextRequest) {
     const todayDay = new Date().getUTCDate()
 
     for (const site of sites) {
-      const window = computePeriodWindow(site.cutoffDay, { monthKey: monthParam })
+      const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+        monthKey: monthParam,
+      })
       let period = await prisma.payrollPeriod.findUnique({
         where: { siteId_month: { siteId: site.id, month: window.monthDate } },
         include: {
@@ -172,7 +173,7 @@ export async function GET(req: NextRequest) {
       const needsActionCount = calcs.filter((c) => c.needsHrAction).length
 
       const isLocked = Boolean(period?.lockedAt)
-      const normalizedCutoff = normalizeCutoffDay(site.cutoffDay)
+      const normalizedCutoff = window.cutoffDay
       const status: 'locked' | 'draft' | 'ongoing' = isLocked
         ? 'locked'
         : normalizedCutoff === 'end_of_month' && todayDay >= 27

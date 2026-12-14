@@ -5,9 +5,9 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   buildSiteValidationIssues,
-  computePeriodWindow,
   ensureSitePeriod,
   isValidMonthKey,
+  resolveSitePeriodWindow,
 } from '@/lib/payroll-engine'
 
 const lockSchema = z.object({
@@ -38,7 +38,9 @@ export async function POST(
     })
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
 
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+    const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+      monthKey: parsed.data.monthKey,
+    })
     const period = await ensureSitePeriod(site.id, window)
 
     if (period.lockedAt) {
@@ -67,7 +69,10 @@ export async function POST(
       })
       if (!freshSite) return { status: 'not_found' as const }
 
-      const freshWindow = computePeriodWindow(freshSite.cutoffDay, { monthKey: parsed.data.monthKey })
+      const freshWindow = await resolveSitePeriodWindow(freshSite.id, freshSite.cutoffDay, {
+        monthKey: parsed.data.monthKey,
+        db: tx,
+      })
       const freshPeriod = await tx.payrollPeriod.findUnique({
         where: { siteId_month: { siteId: freshSite.id, month: freshWindow.monthDate } },
         select: { id: true, lockedAt: true, notes: true },

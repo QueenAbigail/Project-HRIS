@@ -129,3 +129,51 @@ export function formatCutoffRange(startDate: Date, endDate: Date): string {
     `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`
   return `${fmt(startDate)} - ${fmt(endDate)}`
 }
+
+export function addUtcDays(date: Date, days: number): Date {
+  return new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + days, 0, 0, 0, 0),
+  )
+}
+
+export function diffUtcDaysInclusive(start: Date, end: Date): number {
+  const startUtc = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate())
+  const endUtc = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate())
+  return Math.round((endUtc - startUtc) / 86400000) + 1
+}
+
+export function parseIsoUtcDate(iso: string): Date | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null
+  const [y, m, d] = iso.split('-').map(Number)
+  return new Date(Date.UTC(y, m - 1, d, 0, 0, 0, 0))
+}
+
+export function previewStitchedCutoffRange(
+  cutoffDay: CutoffOption,
+  monthKey: string,
+  prevEndDateIso?: string | null,
+): { rangeLabel: string; isStitchedTransition: boolean; totalDays: number } {
+  const resolved = resolveCutoffMonthDates(cutoffDay, { monthKey })
+  let startDate = resolved.startDate
+  const endDate = resolved.endDate
+  let isStitchedTransition = false
+
+  if (prevEndDateIso) {
+    const prevEnd = parseIsoUtcDate(prevEndDateIso)
+    if (prevEnd) {
+      const stitched = addUtcDays(prevEnd, 1)
+      if (stitched.getTime() <= endDate.getTime()) {
+        if (stitched.getTime() !== resolved.startDate.getTime()) {
+          isStitchedTransition = true
+        }
+        startDate = stitched
+      }
+    }
+  }
+
+  return {
+    rangeLabel: formatCutoffRange(startDate, endDate),
+    isStitchedTransition,
+    totalDays: diffUtcDaysInclusive(startDate, endDate),
+  }
+}

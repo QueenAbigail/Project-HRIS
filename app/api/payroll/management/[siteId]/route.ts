@@ -4,10 +4,10 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   buildSiteValidationIssues,
-  computePeriodWindow,
   ensureSitePeriod,
   isValidMonthKey,
   normalizeCutoffDay,
+  resolveSitePeriodWindow,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
 
@@ -42,7 +42,7 @@ export async function GET(
       return NextResponse.json({ error: 'Site not found' }, { status: 404 })
     }
 
-    const window = computePeriodWindow(site.cutoffDay, { monthKey })
+    const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, { monthKey })
     let period = await ensureSitePeriod(site.id, window)
 
     if (!period.lockedAt) {
@@ -165,6 +165,10 @@ export async function GET(
         monthLabel: window.monthLabel,
         cutoffRange: window.cutoffRangeLabel,
         cutoffLabel: window.cutoffLabel,
+        cutoffDay: window.cutoffDay,
+        prevCutoffDay: window.prevCutoffDay,
+        prevEndDateIso: window.prevEndDateIso,
+        followPrevCutoff: window.followPrevCutoff,
         status: period.status,
         isLocked: Boolean(period.lockedAt),
         lockedBy: period.lockedBy,

@@ -1,8 +1,11 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import {
+  addUtcDays,
+  diffUtcDaysInclusive,
   formatCutoffLabel,
   formatCutoffRange,
+  isValidCutoffOption,
   normalizeCutoffDay,
   resolveCutoffMonthDates,
   type CutoffOption,
@@ -19,6 +22,15 @@ export function isValidMonthKey(val: string): boolean {
 
 export type DataSourceType = 'auto' | 'edited' | 'excel'
 
+export interface CutoffTransitionMeta {
+  fromCutoffDay: CutoffOption
+  toCutoffDay: CutoffOption
+  prevEndDateIso: string
+  startIso: string
+  endIso: string
+  totalDays: number
+}
+
 export interface PeriodWindow {
   monthKey: string // YYYY-MM
   monthDate: Date // UTC first day of month
@@ -30,11 +42,16 @@ export interface PeriodWindow {
   cutoffRangeLabel: string // DD/MM/YYYY - DD/MM/YYYY
   cutoffDay: CutoffOption
   cutoffLabel: string
+  prevCutoffDay: CutoffOption
+  prevEndDateIso: string | null
+  followPrevCutoff: boolean
+  cutoffTransition?: CutoffTransitionMeta
 }
 
 export interface SiteValidationIssue {
   id: string
   code:
+    | 'CUTOFF_TRANSITION'
     | 'SITE_SCHEDULE_GAP'
     | 'MISSING_EMPLOYEE_SCHEDULE'
     | 'MISSING_SALARY_RULE'
@@ -51,6 +68,8 @@ export interface SiteValidationIssue {
 }
 
 export interface PeriodNotesMeta {
+  cutoffDay?: CutoffOption
+  followPrevCutoff?: boolean
   acknowledgedIssues?: Record<
     string,
     {
@@ -101,6 +120,184 @@ export function computePeriodWindow(
     cutoffRangeLabel: formatCutoffRange(startDate, endDate),
     cutoffDay,
     cutoffLabel: formatCutoffLabel(cutoffDay),
+    prevCutoffDay: cutoffDay,
+    prevEndDateIso: null,
+    followPrevCutoff: true,
+  }
+}
+
+export function inferPeriodCutoffDay(
+  period: { month: Date; endDate: Date; notes?: string | null },
+  fallbackCutoff: CutoffOption,
+): CutoffOption {
+  const meta = parsePeriodNotesMeta(period.notes)
+  if (meta.cutoffDay && isValidCutoffOption(meta.cutoffDay)) {
+    return meta.cutoffDay
+  }
+  const monthKey = `${period.month.getUTCFullYear()}-${pad2(period.month.getUTCMonth() + 1)}`
+  const fallbackWin = computePeriodWindow(fallbackCutoff, { monthKey })
+  if (toIsoDate(period.endDate) === fallbackWin.endIso) {
+    return fallbackCutoff
+  }
+  const y = period.month.getUTCFullYear()
+  const m = period.month.getUTCMonth()
+  const lastDay = new Date(Date.UTC(y, m + 1, 0)).getUTCDate()
+  if (period.endDate.getUTCFullYear() === y && period.endDate.getUTCMonth() === m) {
+    const day = period.endDate.getUTCDate()
+    if (day >= lastDay) return 'end_of_month'
+    const strDay = String(day)
+    if (isValidCutoffOption(strDay)) return strDay
+  }
+  return fallbackCutoff
+}
+
+export async function resolveSitePeriodWindow(
+  siteId: string,
+  rawSiteCutoffDay: string | null | undefined,
+  options?: {
+    monthKey?: string | null
+    referenceDate?: Date
+    db?: Prisma.TransactionClient | typeof prisma
+    overrideCutoffDay?: CutoffOption
+    overrideFollowPrev?: boolean
+  },
+): Promise<PeriodWindow> {
+  const db = options?.db ?? prisma
+  const siteFallbackCutoff = normalizeCutoffDay(rawSiteCutoffDay)
+
+  let targetMonthKey = options?.monthKey ?? null
+  if (!targetMonthKey) {
+    const latestPeriod = await db.payrollPeriod.findFirst({
+      where: { siteId },
+      orderBy: { month: 'desc' },
+      select: { month: true, endDate: true, notes: true },
+    })
+    const refCutoff = latestPeriod
+      ? inferPeriodCutoffDay(latestPeriod, siteFallbackCutoff)
+      : siteFallbackCutoff
+    targetMonthKey = computePeriodWindow(refCutoff, {
+      referenceDate: options?.referenceDate,
+    }).monthKey
+  }
+
+  const [ty, tm] = targetMonthKey.split('-').map(Number)
+  const targetMonthDate = new Date(Date.UTC(ty, tm - 1, 1, 0, 0, 0, 0))
+  const expectedPrevMonthDate = new Date(Date.UTC(ty, tm - 2, 1, 0, 0, 0, 0))
+
+  const [currentPeriod, prevPeriod] = await Promise.all([
+    db.payrollPeriod.findUnique({
+      where: { siteId_month: { siteId, month: targetMonthDate } },
+      select: { id: true, month: true, startDate: true, endDate: true, notes: true, lockedAt: true },
+    }),
+    db.payrollPeriod.findFirst({
+      where: { siteId, month: { lt: targetMonthDate } },
+      orderBy: { month: 'desc' },
+      select: { id: true, month: true, startDate: true, endDate: true, notes: true, lockedAt: true },
+    }),
+  ])
+
+  const prevCutoffDay = prevPeriod
+    ? inferPeriodCutoffDay(prevPeriod, siteFallbackCutoff)
+    : siteFallbackCutoff
+
+  const currentMeta = parsePeriodNotesMeta(currentPeriod?.notes)
+  let followPrevCutoff: boolean
+  let effectiveCutoffDay: CutoffOption
+
+  if (options?.overrideFollowPrev !== undefined || options?.overrideCutoffDay !== undefined) {
+    followPrevCutoff = options.overrideFollowPrev ?? false
+    effectiveCutoffDay = followPrevCutoff
+      ? prevCutoffDay
+      : options.overrideCutoffDay ?? prevCutoffDay
+  } else if (
+    currentPeriod &&
+    currentMeta.followPrevCutoff === false &&
+    currentMeta.cutoffDay &&
+    isValidCutoffOption(currentMeta.cutoffDay)
+  ) {
+    followPrevCutoff = false
+    effectiveCutoffDay = currentMeta.cutoffDay
+  } else if (currentPeriod?.lockedAt) {
+    followPrevCutoff = currentMeta.followPrevCutoff ?? true
+    effectiveCutoffDay = inferPeriodCutoffDay(currentPeriod, prevCutoffDay)
+  } else {
+    followPrevCutoff = true
+    effectiveCutoffDay = prevCutoffDay
+  }
+
+  const baseWin = computePeriodWindow(effectiveCutoffDay, { monthKey: targetMonthKey })
+
+  const isConsecutivePrev =
+    Boolean(prevPeriod) && prevPeriod!.month.getTime() === expectedPrevMonthDate.getTime()
+  const prevEndDateIso = isConsecutivePrev && prevPeriod ? toIsoDate(prevPeriod.endDate) : null
+
+  let startDate = baseWin.startDate
+  let endDate = baseWin.endDate
+  let cutoffTransition: CutoffTransitionMeta | undefined
+
+  if (currentPeriod?.lockedAt && !options?.overrideCutoffDay) {
+    startDate = new Date(
+      Date.UTC(
+        currentPeriod.startDate.getUTCFullYear(),
+        currentPeriod.startDate.getUTCMonth(),
+        currentPeriod.startDate.getUTCDate(),
+        0,
+        0,
+        0,
+        0,
+      ),
+    )
+    endDate = new Date(
+      Date.UTC(
+        currentPeriod.endDate.getUTCFullYear(),
+        currentPeriod.endDate.getUTCMonth(),
+        currentPeriod.endDate.getUTCDate(),
+        23,
+        59,
+        59,
+        999,
+      ),
+    )
+    if (prevEndDateIso && toIsoDate(startDate) !== baseWin.startIso) {
+      cutoffTransition = {
+        fromCutoffDay: prevCutoffDay,
+        toCutoffDay: effectiveCutoffDay,
+        prevEndDateIso,
+        startIso: toIsoDate(startDate),
+        endIso: toIsoDate(endDate),
+        totalDays: diffUtcDaysInclusive(startDate, endDate),
+      }
+    }
+  } else if (isConsecutivePrev && prevPeriod && prevEndDateIso) {
+    const stitchedStart = addUtcDays(prevPeriod.endDate, 1)
+    if (stitchedStart.getTime() <= endDate.getTime()) {
+      startDate = stitchedStart
+      if (toIsoDate(stitchedStart) !== baseWin.startIso) {
+        cutoffTransition = {
+          fromCutoffDay: prevCutoffDay,
+          toCutoffDay: effectiveCutoffDay,
+          prevEndDateIso,
+          startIso: toIsoDate(stitchedStart),
+          endIso: toIsoDate(endDate),
+          totalDays: diffUtcDaysInclusive(stitchedStart, endDate),
+        }
+      }
+    }
+  }
+
+  return {
+    ...baseWin,
+    startDate,
+    endDate,
+    startIso: toIsoDate(startDate),
+    endIso: toIsoDate(endDate),
+    cutoffRangeLabel: formatCutoffRange(startDate, endDate),
+    cutoffDay: effectiveCutoffDay,
+    cutoffLabel: formatCutoffLabel(effectiveCutoffDay),
+    prevCutoffDay,
+    prevEndDateIso,
+    followPrevCutoff,
+    cutoffTransition,
   }
 }
 
@@ -202,6 +399,10 @@ export async function ensureSitePeriod(
       startDate: window.startDate,
       endDate: window.endDate,
       status: 'draft',
+      notes: JSON.stringify({
+        cutoffDay: window.cutoffDay,
+        followPrevCutoff: window.followPrevCutoff,
+      } satisfies PeriodNotesMeta),
     },
     update: {},
   })
@@ -227,16 +428,41 @@ export async function syncSitePayrollCalculations(options: {
     const tzOffsetHours = getSiteTzOffsetHours(site.timezone)
     const nowMs = Date.now()
 
-    const window = computePeriodWindow(site.cutoffDay, { monthKey: options.monthKey })
-    const period = await ensureSitePeriod(site.id, window, tx)
+    const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+      monthKey: options.monthKey,
+      db: tx,
+    })
+    let period = await ensureSitePeriod(site.id, window, tx)
 
     await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
     const freshPeriod = await tx.payrollPeriod.findUnique({
       where: { id: period.id },
-      select: { lockedAt: true },
+      select: { lockedAt: true, startDate: true, endDate: true, notes: true },
     })
     if (!freshPeriod || freshPeriod.lockedAt) {
       throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
+    }
+
+    const freshMeta = parsePeriodNotesMeta(freshPeriod.notes)
+    if (
+      toIsoDate(freshPeriod.startDate) !== window.startIso ||
+      toIsoDate(freshPeriod.endDate) !== window.endIso ||
+      freshMeta.cutoffDay !== window.cutoffDay ||
+      freshMeta.followPrevCutoff !== window.followPrevCutoff
+    ) {
+      const nextNotes: PeriodNotesMeta = {
+        ...freshMeta,
+        cutoffDay: window.cutoffDay,
+        followPrevCutoff: window.followPrevCutoff,
+      }
+      period = await tx.payrollPeriod.update({
+        where: { id: period.id },
+        data: {
+          startDate: window.startDate,
+          endDate: window.endDate,
+          notes: JSON.stringify(nextNotes),
+        },
+      })
     }
 
     const [
@@ -938,6 +1164,24 @@ export async function buildSiteValidationIssues(
   const meta = parsePeriodNotesMeta(periodNotes)
   const ackMap = meta.acknowledgedIssues ?? {}
   const issues: SiteValidationIssue[] = []
+
+  if (window.cutoffTransition) {
+    const t = window.cutoffTransition
+    const ack = ackMap['CUTOFF_TRANSITION']
+    issues.push({
+      id: 'CUTOFF_TRANSITION',
+      code: 'CUTOFF_TRANSITION',
+      severity: 'warning',
+      title: `Perubahan Cut-Off (${formatCutoffLabel(t.fromCutoffDay)} ke ${formatCutoffLabel(t.toCutoffDay)})`,
+      description: `Cut-off diubah dari ${formatCutoffLabel(t.fromCutoffDay)} ke ${formatCutoffLabel(t.toCutoffDay)}, sehingga periode menyambung otomatis menjadi ${window.cutoffRangeLabel} (${t.totalDays} hari) tanpa hari terlewat atau ganda. Periksa ulang jadwal, absensi, dan gaji karyawan sebelum Finalize.`,
+      affectedCount: t.totalDays,
+      affectedEmployees: [],
+      acknowledged: Boolean(ack),
+      acknowledgedBy: ack?.acknowledgedBy,
+      acknowledgedAt: ack?.acknowledgedAt,
+      acknowledgeNote: ack?.note,
+    })
+  }
 
   // 1. Site-wide / Partial Schedule Date Coverage Gap
   const scheduledDateSet = new Set(schedules.map((s) => toIsoDate(s.scheduleDate)))

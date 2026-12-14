@@ -3,14 +3,14 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { computePeriodWindow, ensureSitePeriod, isValidMonthKey } from '@/lib/payroll-engine'
+import { ensureSitePeriod, isValidMonthKey, resolveSitePeriodWindow } from '@/lib/payroll-engine'
 
 const importRowSchema = z.object({
   employeeCode: z.string().optional(),
   name: z.string().optional(),
-  effectiveDays: z.number().int().min(0).max(31).optional(),
-  presentDays: z.number().int().min(0).max(31).optional(),
-  alphaDays: z.number().int().min(0).max(31).optional(),
+  effectiveDays: z.number().int().min(0).max(62).optional(),
+  presentDays: z.number().int().min(0).max(62).optional(),
+  alphaDays: z.number().int().min(0).max(62).optional(),
   baseSalary: z.number().min(0).optional(),
   overtimeEarnings: z.number().min(0).optional(),
   earningsAmount: z.number().min(0).optional(),
@@ -50,7 +50,10 @@ export async function POST(
         })
         if (!site) throw new Error('SITE_NOT_FOUND')
 
-        const window = computePeriodWindow(site.cutoffDay, { monthKey: parsed.data.monthKey })
+        const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+          monthKey: parsed.data.monthKey,
+          db: tx,
+        })
         const period = await ensureSitePeriod(site.id, window, tx)
 
         await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
