@@ -1576,8 +1576,8 @@ export default function SitePayrollDetailsPage({
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Set Cut-Off — {data.site.name}</DialogTitle>
-            <DialogDescription>
-              Pilih tanggal tutup cut-off bulanan. Mengubah cut-off langsung menghitung ulang jadwal absensi dan payroll {data.period.monthLabel}.
+            <DialogDescription className="sr-only">
+              Pilih tanggal tutup cut-off bulanan untuk periode {data.period.monthLabel}.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3.5 py-2">
@@ -1633,8 +1633,8 @@ export default function SitePayrollDetailsPage({
                   {previewCutoffWindow(draftCutoff, data.period.monthKey)}
                 </span>
               </div>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                Default End Date adalah 1 - akhir bulan. Khusus Februari, cut-off tanggal 28 dan 29 otomatis berakhir pada 28 Feb (termasuk tahun kabisat).
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                Default End Date: 1 - akhir bulan. Cut-off 29 mengikuti tanggal terakhir Februari (28 atau 29 saat kabisat).
               </p>
             </div>
           </div>

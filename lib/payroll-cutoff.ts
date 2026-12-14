@@ -53,10 +53,6 @@ function getEffectiveCutoffEndDay(
   year: number,
   monthZeroIndexed: number,
 ): number {
-  if (monthZeroIndexed === 1) {
-    // Force February cut-off >= 28 to close on Feb 28 even in leap years
-    return Math.min(cutoffNum, 28)
-  }
   const daysInMonth = new Date(Date.UTC(year, monthZeroIndexed + 1, 0)).getUTCDate()
   return Math.min(cutoffNum, daysInMonth)
 }
