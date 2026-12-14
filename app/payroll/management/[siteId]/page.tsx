@@ -35,6 +35,13 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import {
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
@@ -44,6 +51,7 @@ import {
   Eye,
   FileSpreadsheet,
   Lock,
+  MoreHorizontal,
   RotateCcw,
   SlidersHorizontal,
   Upload,
@@ -798,15 +806,15 @@ export default function SitePayrollDetailsPage({
                 <Table>
                   <TableHeader className="bg-muted/40">
                     <TableRow>
-                      <TableHead>Employee</TableHead>
-                      <TableHead>Position</TableHead>
-                      <TableHead className="text-center">Attendance</TableHead>
-                      <TableHead className="text-right">Base Salary</TableHead>
-                      <TableHead className="text-right">Overtime</TableHead>
-                      <TableHead className="text-right">Allowance</TableHead>
-                      <TableHead className="text-right">Deductions</TableHead>
-                      <TableHead className="text-right">Net Pay</TableHead>
-                      <TableHead className="text-center">Action</TableHead>
+                      <TableHead className="w-[185px] px-3 text-left">Employee</TableHead>
+                      <TableHead className="w-[130px] px-2.5 text-center">Position</TableHead>
+                      <TableHead className="w-[84px] px-2.5 text-center whitespace-nowrap">Attendance</TableHead>
+                      <TableHead className="px-2.5 text-center whitespace-nowrap">Base Salary</TableHead>
+                      <TableHead className="px-2.5 text-center whitespace-nowrap">Overtime</TableHead>
+                      <TableHead className="px-2.5 text-center whitespace-nowrap">Allowance</TableHead>
+                      <TableHead className="px-2.5 text-center whitespace-nowrap">Deductions</TableHead>
+                      <TableHead className="px-2.5 text-center whitespace-nowrap">Net Pay</TableHead>
+                      <TableHead className="w-12 px-2 text-center">Action</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -821,79 +829,106 @@ export default function SitePayrollDetailsPage({
                         const allowanceTotal = emp.positionAllowance + emp.earningsAmount
                         const deductionTotal = emp.alphaDeduction + emp.totalDeductions
                         return (
-                          <TableRow key={emp.id}>
-                            <TableCell>
-                              <div className="font-medium">{emp.name}</div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                                {emp.employeeCode && (
-                                  <span className="text-xs text-muted-foreground">
-                                    {emp.employeeCode}
-                                  </span>
-                                )}
-                                {emp.isNewHire && (
-                                  <Badge
-                                    variant="outline"
-                                    className="border-amber-200 bg-amber-50 px-1.5 py-0 text-[10px] text-amber-800"
-                                  >
-                                    New Hire Prorate
-                                  </Badge>
-                                )}
-                                {emp.source !== 'auto' && (
-                                  <Badge
-                                    variant="outline"
-                                    className={`px-1.5 py-0 text-[10px] ${sourceBadgeMeta[emp.source].className}`}
-                                  >
-                                    {sourceBadgeMeta[emp.source].label}
-                                  </Badge>
+                          <TableRow key={emp.id} className="h-14">
+                            <TableCell className="w-[185px] max-w-[185px] px-3 py-2 align-middle text-left">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="line-clamp-2 whitespace-normal font-medium leading-snug">
+                                  {emp.name}
+                                </span>
+                                {(emp.isNewHire || emp.source !== 'auto') && (
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    {emp.isNewHire && (
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Badge
+                                            variant="outline"
+                                            className="cursor-help border-amber-200 bg-amber-50 px-1.5 py-0 text-[10px] leading-4 text-amber-800"
+                                          >
+                                            NH
+                                          </Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          New Hire Prorate — bergabung di tengah periode berjalan
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    )}
+                                    {emp.source !== 'auto' && (
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <Badge
+                                            variant="outline"
+                                            className={`cursor-help px-1.5 py-0 text-[10px] leading-4 ${sourceBadgeMeta[emp.source].className}`}
+                                          >
+                                            {sourceBadgeMeta[emp.source].label}
+                                          </Badge>
+                                        </TooltipTrigger>
+                                        <TooltipContent>
+                                          {emp.source === 'edited'
+                                            ? 'Edited — nilai payroll diubah manual oleh HR'
+                                            : 'Excel — nilai payroll diimpor dari Excel'}
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             </TableCell>
-                            <TableCell className="text-sm">{emp.position}</TableCell>
-                            <TableCell className="text-center tabular-nums">
-                              <div>
+                            <TableCell className="w-[130px] max-w-[130px] px-2.5 py-2 align-middle text-center">
+                              <span className="line-clamp-2 whitespace-normal text-sm leading-snug">
+                                {emp.position}
+                              </span>
+                            </TableCell>
+                            <TableCell className="px-2.5 py-2 align-middle text-center whitespace-nowrap tabular-nums">
+                              <div className="leading-tight">
                                 {emp.presentDays}/{emp.effectiveDays}
                               </div>
                               {emp.alphaDays > 0 && (
-                                <div className="text-[11px] text-red-600">
+                                <div className="mt-0.5 text-[11px] leading-tight text-red-600">
                                   {emp.alphaDays} alpha
                                 </div>
                               )}
                             </TableCell>
-                            <TableCell className="text-right tabular-nums">
+                            <TableCell className="px-2.5 py-2 align-middle text-center whitespace-nowrap tabular-nums">
                               {formatCurrency(emp.baseSalary)}
                             </TableCell>
-                            <TableCell className="text-right tabular-nums text-emerald-700">
+                            <TableCell className="px-2.5 py-2 align-middle text-center whitespace-nowrap tabular-nums text-emerald-700">
                               {formatCurrency(emp.overtimeEarnings)}
                             </TableCell>
-                            <TableCell className="text-right tabular-nums text-emerald-700">
+                            <TableCell className="px-2.5 py-2 align-middle text-center whitespace-nowrap tabular-nums text-emerald-700">
                               {formatCurrency(allowanceTotal)}
                             </TableCell>
-                            <TableCell className="text-right tabular-nums text-red-600">
+                            <TableCell className="px-2.5 py-2 align-middle text-center whitespace-nowrap tabular-nums text-red-600">
                               -{formatCurrency(deductionTotal)}
                             </TableCell>
-                            <TableCell className="text-right font-semibold tabular-nums">
+                            <TableCell className="px-2.5 py-2 align-middle text-center whitespace-nowrap font-semibold tabular-nums">
                               {formatCurrency(emp.netPay)}
                             </TableCell>
-                            <TableCell>
-                              <div className="flex items-center justify-center gap-1">
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label={`Lihat rincian ${emp.name}`}
-                                  onClick={() => setViewingEmployee(emp)}
-                                >
-                                  <Eye className="h-4 w-4" />
-                                </Button>
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  disabled={isLocked}
-                                  aria-label={`Edit payroll ${emp.name}`}
-                                  onClick={() => openEditModal(emp)}
-                                >
-                                  <Edit className="h-4 w-4" />
-                                </Button>
-                              </div>
+                            <TableCell className="w-12 px-2 py-2 align-middle text-center">
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button
+                                    variant="ghost"
+                                    size="icon"
+                                    className="h-8 w-8"
+                                    aria-label={`Aksi payroll ${emp.name}`}
+                                  >
+                                    <MoreHorizontal className="h-4 w-4" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end">
+                                  <DropdownMenuItem onClick={() => setViewingEmployee(emp)}>
+                                    <Eye className="h-4 w-4" />
+                                    View Details
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    disabled={isLocked}
+                                    onClick={() => openEditModal(emp)}
+                                  >
+                                    <Edit className="h-4 w-4" />
+                                    Edit Payroll
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
                             </TableCell>
                           </TableRow>
                         )
@@ -1055,6 +1090,7 @@ export default function SitePayrollDetailsPage({
           <DialogHeader className="shrink-0">
             <DialogTitle>Rincian Payroll — {viewingEmployee?.name}</DialogTitle>
             <DialogDescription>
+              {viewingEmployee?.employeeCode ? `${viewingEmployee.employeeCode} · ` : ''}
               {viewingEmployee?.position} · {data.period.monthLabel}
             </DialogDescription>
           </DialogHeader>
