@@ -1,13 +1,21 @@
 import type { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
+import {
+  formatCutoffLabel,
+  formatCutoffRange,
+  normalizeCutoffDay,
+  resolveCutoffMonthDates,
+  type CutoffOption,
+} from '@/lib/payroll-cutoff'
+
+export { formatCutoffLabel, normalizeCutoffDay }
+export type { CutoffOption }
 
 export function isValidMonthKey(val: string): boolean {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(val)) return false
   const year = Number(val.slice(0, 4))
   return year >= 2000 && year <= 2100
 }
-
-export type CutoffOption = '15' | '20' | '25' | 'end_of_month'
 
 export type DataSourceType = 'auto' | 'edited' | 'excel'
 
@@ -53,16 +61,6 @@ export interface PeriodNotesMeta {
   >
 }
 
-export function normalizeCutoffDay(raw?: string | null): CutoffOption {
-  if (raw === '15' || raw === '20' || raw === '25') return raw
-  return 'end_of_month'
-}
-
-export function formatCutoffLabel(cutoffDay: CutoffOption): string {
-  if (cutoffDay === 'end_of_month') return 'End of Month'
-  return `Tanggal ${cutoffDay}`
-}
-
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }
@@ -79,54 +77,10 @@ export function computePeriodWindow(
   rawCutoffDay: string | null | undefined,
   options?: { monthKey?: string | null; referenceDate?: Date },
 ): PeriodWindow {
-  const cutoffDay = normalizeCutoffDay(rawCutoffDay)
-  const ref = options?.referenceDate ?? new Date()
-
-  let targetYear: number
-  let targetMonth: number // 0-indexed
-
-  if (options?.monthKey) {
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(options.monthKey)) {
-      throw new Error(`Invalid monthKey: ${options.monthKey}`)
-    }
-    const [y, m] = options.monthKey.split('-').map(Number)
-    if (y < 2000 || y > 2100) {
-      throw new Error(`Invalid monthKey: ${options.monthKey}`)
-    }
-    targetYear = y
-    targetMonth = m - 1
-  } else {
-    targetYear = ref.getUTCFullYear()
-    targetMonth = ref.getUTCMonth()
-    const refDay = ref.getUTCDate()
-    if (cutoffDay !== 'end_of_month' && refDay > Number(cutoffDay)) {
-      targetMonth += 1
-      if (targetMonth > 11) {
-        targetMonth = 0
-        targetYear += 1
-      }
-    }
-  }
-
-  let startDate: Date
-  let endDate: Date
-
-  if (cutoffDay === 'end_of_month') {
-    startDate = new Date(Date.UTC(targetYear, targetMonth, 1, 0, 0, 0, 0))
-    const lastDay = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
-    endDate = new Date(Date.UTC(targetYear, targetMonth, lastDay, 23, 59, 59, 999))
-  } else {
-    const cutoffNum = Number(cutoffDay)
-    const prevMonth = targetMonth === 0 ? 11 : targetMonth - 1
-    const prevYear = targetMonth === 0 ? targetYear - 1 : targetYear
-    const daysInPrev = new Date(Date.UTC(prevYear, prevMonth + 1, 0)).getUTCDate()
-    const startDay = Math.min(cutoffNum + 1, daysInPrev)
-    startDate = new Date(Date.UTC(prevYear, prevMonth, startDay, 0, 0, 0, 0))
-
-    const daysInTarget = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate()
-    const endDay = Math.min(cutoffNum, daysInTarget)
-    endDate = new Date(Date.UTC(targetYear, targetMonth, endDay, 23, 59, 59, 999))
-  }
+  const { cutoffDay, targetYear, targetMonth, startDate, endDate } = resolveCutoffMonthDates(
+    rawCutoffDay,
+    options,
+  )
 
   const monthDate = new Date(Date.UTC(targetYear, targetMonth, 1, 0, 0, 0, 0))
   const monthKey = `${targetYear}-${pad2(targetMonth + 1)}`
@@ -144,7 +98,7 @@ export function computePeriodWindow(
     endDate,
     startIso: toIsoDate(startDate),
     endIso: toIsoDate(endDate),
-    cutoffRangeLabel: `${formatIdDate(startDate)} - ${formatIdDate(endDate)}`,
+    cutoffRangeLabel: formatCutoffRange(startDate, endDate),
     cutoffDay,
     cutoffLabel: formatCutoffLabel(cutoffDay),
   }

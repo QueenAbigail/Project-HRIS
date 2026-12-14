@@ -1,4 +1,6 @@
-export type CutoffDayValue = '15' | '20' | '25' | 'end_of_month'
+import type { CutoffOption } from '@/lib/payroll-cutoff'
+
+export type CutoffDayValue = CutoffOption
 
 export interface SiteEmployeeCalculation {
   id: string

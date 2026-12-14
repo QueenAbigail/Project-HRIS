@@ -56,7 +56,13 @@ import {
   SlidersHorizontal,
   Upload,
 } from 'lucide-react'
-import { formatCurrency } from '@/lib/utils'
+import { cn, formatCurrency } from '@/lib/utils'
+import {
+  CUTOFF_NUMERIC_DAYS,
+  formatCutoffLabel,
+  formatCutoffRange,
+  resolveCutoffMonthDates,
+} from '@/lib/payroll-cutoff'
 import { SiteRulesTab } from '@/components/payroll/management/site-rules-tab'
 import { SiteAdjustmentsTab } from '@/components/payroll/management/site-adjustments-tab'
 import { SiteValidationTab } from '@/components/payroll/management/site-validation-tab'
@@ -72,13 +78,6 @@ const fetcher = async (url: string) => {
   if (!res.ok) throw new Error(json.error ?? 'Gagal memuat detail payroll site')
   return json as SiteDetailResponse
 }
-
-const cutoffChoices: { value: CutoffDayValue; label: string }[] = [
-  { value: '15', label: 'Tanggal 15 (16 bulan lalu - 15 bulan ini)' },
-  { value: '20', label: 'Tanggal 20 (21 bulan lalu - 20 bulan ini)' },
-  { value: '25', label: 'Tanggal 25 (26 bulan lalu - 25 bulan ini)' },
-  { value: 'end_of_month', label: 'End of Month (1 - akhir bulan)' },
-]
 
 const sourceBadgeMeta: Record<
   SiteEmployeeCalculation['source'],
@@ -111,26 +110,12 @@ interface ParsedImportRow {
 }
 
 function previewCutoffWindow(cutoffDay: CutoffDayValue, monthKey: string): string {
-  const [y, m] = monthKey.split('-').map(Number)
-  if (!y || !m) return '-'
-  const targetMonth = m - 1
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const fmt = (d: Date) => `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}`
-
-  if (cutoffDay === 'end_of_month') {
-    const start = new Date(Date.UTC(y, targetMonth, 1))
-    const lastDay = new Date(Date.UTC(y, targetMonth + 1, 0)).getUTCDate()
-    const end = new Date(Date.UTC(y, targetMonth, lastDay))
-    return `${fmt(start)} - ${fmt(end)}`
+  try {
+    const { startDate, endDate } = resolveCutoffMonthDates(cutoffDay, { monthKey })
+    return formatCutoffRange(startDate, endDate)
+  } catch {
+    return '-'
   }
-  const cutoffNum = Number(cutoffDay)
-  const prevMonth = targetMonth === 0 ? 11 : targetMonth - 1
-  const prevYear = targetMonth === 0 ? y - 1 : y
-  const prevLast = new Date(Date.UTC(prevYear, prevMonth + 1, 0)).getUTCDate()
-  const start = new Date(Date.UTC(prevYear, prevMonth, Math.min(cutoffNum + 1, prevLast)))
-  const currLast = new Date(Date.UTC(y, targetMonth + 1, 0)).getUTCDate()
-  const end = new Date(Date.UTC(y, targetMonth, Math.min(cutoffNum, currLast)))
-  return `${fmt(start)} - ${fmt(end)}`
 }
 
 function pickNumber(raw: Record<string, unknown>, keys: string[]): number | undefined {
@@ -1588,34 +1573,69 @@ export default function SitePayrollDetailsPage({
 
       {/* Dialog 4: Set Cut-Off */}
       <Dialog open={cutoffDialogOpen} onOpenChange={setCutoffDialogOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Set Cut-Off — {data.site.name}</DialogTitle>
             <DialogDescription>
-              Mengubah tanggal cut-off langsung menghitung ulang jadwal absensi dan payroll periode {data.period.monthLabel}.
+              Pilih tanggal tutup cut-off bulanan. Mengubah cut-off langsung menghitung ulang jadwal absensi dan payroll {data.period.monthLabel}.
             </DialogDescription>
           </DialogHeader>
-          <div className="flex flex-col gap-4 py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="site-cutoff-select">Tanggal Cut-Off</Label>
-              <Select value={draftCutoff} onValueChange={(v) => setDraftCutoff(v as CutoffDayValue)}>
-                <SelectTrigger id="site-cutoff-select">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {cutoffChoices.map((choice) => (
-                    <SelectItem key={choice.value} value={choice.value}>
-                      {choice.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="rounded-lg border bg-muted/20 p-3 text-xs">
-              <span className="text-muted-foreground">Rentang periode baru: </span>
-              <span className="font-semibold tabular-nums">
-                {previewCutoffWindow(draftCutoff, data.period.monthKey)}
+          <div className="flex flex-col gap-3.5 py-2">
+            <div className="flex items-center justify-between">
+              <Label>Tanggal Cut-Off</Label>
+              <span className="text-xs font-medium text-muted-foreground">
+                Pilihan: <span className="text-foreground">{formatCutoffLabel(draftCutoff)}</span>
               </span>
+            </div>
+            <div
+              role="group"
+              aria-label="Pilih tanggal cut-off bulanan"
+              className="grid grid-cols-7 gap-1.5 rounded-lg border bg-muted/15 p-2.5"
+            >
+              {CUTOFF_NUMERIC_DAYS.map((day) => {
+                const selected = draftCutoff === day
+                return (
+                  <button
+                    key={day}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setDraftCutoff(day)}
+                    className={cn(
+                      'flex h-10 items-center justify-center rounded-md border text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      selected
+                        ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                        : 'border-border bg-background text-foreground hover:bg-muted',
+                    )}
+                  >
+                    {day}
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                aria-pressed={draftCutoff === 'end_of_month'}
+                onClick={() => setDraftCutoff('end_of_month')}
+                className={cn(
+                  'flex h-10 flex-col items-center justify-center rounded-md border px-1 text-center text-[10px] font-semibold leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  draftCutoff === 'end_of_month'
+                    ? 'border-primary bg-primary text-primary-foreground shadow-xs'
+                    : 'border-border bg-background text-foreground hover:bg-muted',
+                )}
+              >
+                <span>End</span>
+                <span>Date</span>
+              </button>
+            </div>
+            <div className="flex flex-col gap-1 rounded-lg border bg-muted/20 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">Rentang {data.period.monthLabel}:</span>
+                <span className="font-semibold tabular-nums">
+                  {previewCutoffWindow(draftCutoff, data.period.monthKey)}
+                </span>
+              </div>
+              <p className="text-[11px] leading-relaxed text-muted-foreground">
+                Default End Date adalah 1 - akhir bulan. Khusus Februari, cut-off tanggal 28 dan 29 otomatis berakhir pada 28 Feb (termasuk tahun kabisat).
+              </p>
             </div>
           </div>
           <DialogFooter>

@@ -9,9 +9,10 @@ import {
   isValidMonthKey,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
+import { isValidCutoffOption } from '@/lib/payroll-cutoff'
 
 const cutoffSchema = z.object({
-  cutoffDay: z.enum(['15', '20', '25', 'end_of_month']),
+  cutoffDay: z.string().refine(isValidCutoffOption, 'Invalid cut-off option'),
   monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
 })
 

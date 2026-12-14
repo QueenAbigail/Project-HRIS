@@ -16,12 +16,13 @@ import {
 } from '@/components/ui/table'
 import { AlertCircle, Calendar, Download } from 'lucide-react'
 import { formatCurrency } from '@/lib/utils'
+import type { CutoffOption } from '@/lib/payroll-cutoff'
 
 interface SiteManagementRow {
   siteId: string
   siteName: string
   siteCode: string
-  cutoffDay: '15' | '20' | '25' | 'end_of_month'
+  cutoffDay: CutoffOption
   cutoffLabel: string
   monthKey: string
   monthLabel: string
