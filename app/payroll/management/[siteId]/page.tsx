@@ -639,37 +639,34 @@ export default function SitePayrollDetailsPage({
           >
             <ArrowLeft className="h-5 w-5" />
           </Button>
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{data.site.name}</h1>
-              {isLocked ? (
-                <Badge className="bg-emerald-600 text-white">
-                  <Lock className="mr-1 h-3 w-3" />
-                  Finalized &amp; Locked
-                </Badge>
-              ) : (
-                <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
-                  Draft / Ongoing
-                </Badge>
-              )}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              {data.period.monthLabel} · Cut-Off {data.period.cutoffLabel} ({data.period.cutoffRange})
-            </p>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{data.site.name}</h1>
+            <span className="text-sm text-muted-foreground">{data.period.monthLabel}</span>
+            {isLocked ? (
+              <Badge className="bg-emerald-600 text-white">
+                <Lock className="mr-1 h-3 w-3" />
+                Finalized &amp; Locked
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="border-amber-200 bg-amber-50 text-amber-800">
+                Draft / Ongoing
+              </Badge>
+            )}
           </div>
         </div>
 
-        <Button
-          variant="outline"
-          disabled={isLocked}
-          onClick={() => {
-            setDraftCutoff(data.site.cutoffDay)
-            setCutoffDialogOpen(true)
-          }}
-        >
-          <SlidersHorizontal className="mr-2 h-4 w-4" />
-          Set Cut-Off
-        </Button>
+        {!isLocked && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              setDraftCutoff(data.site.cutoffDay)
+              setCutoffDialogOpen(true)
+            }}
+          >
+            <SlidersHorizontal className="mr-2 h-4 w-4" />
+            Set Cut-Off
+          </Button>
+        )}
       </div>
 
       {isLocked && (
