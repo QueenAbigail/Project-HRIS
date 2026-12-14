@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { CheckCircle2, AlertTriangle, ExternalLink } from 'lucide-react'
@@ -38,12 +38,7 @@ export function SiteValidationTab({
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <CardTitle className="text-base">Issues & Validation (Need Action HR)</CardTitle>
-          <CardDescription>
-            Setiap warning atau data yang belum lengkap harus dibaca dan dikonfirmasi HR sebelum periode bisa di-Finalize & Lock.
-          </CardDescription>
-        </div>
+        <CardTitle className="text-base">Issues & Validation (Need Action HR)</CardTitle>
         {unacknowledged.length > 1 && !isLocked && (
           <Button
             size="sm"

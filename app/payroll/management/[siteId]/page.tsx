@@ -4,7 +4,7 @@ import { use, useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
 import * as XLSX from 'xlsx'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
@@ -711,11 +711,10 @@ export default function SitePayrollDetailsPage({
       )}
 
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-col gap-4">
-        <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
+        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 lg:grid-cols-6">
           <TabsTrigger value="summary">Site Summary</TabsTrigger>
           <TabsTrigger value="employees">Employee Payroll</TabsTrigger>
-          <TabsTrigger value="rules">Site Rules</TabsTrigger>
-          <TabsTrigger value="adjustments">Adjustments ({data.adjustments.length})</TabsTrigger>
+          <TabsTrigger value="rules-adjustments">Rules &amp; Adjustments</TabsTrigger>
           <TabsTrigger value="issues">
             Issues &amp; Validation
             {unacknowledgedIssues.length > 0 && (
@@ -729,63 +728,50 @@ export default function SitePayrollDetailsPage({
         </TabsList>
 
         {/* Tab 1: Site Summary */}
-        <TabsContent value="summary">
-          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Total Gross Payroll</CardDescription>
-                <CardTitle className="text-2xl tabular-nums">{formatCurrency(summary.grossPayroll)}</CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                {data.employees.length} karyawan aktif di {data.site.code}
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Total Allowance &amp; Earnings</CardDescription>
-                <CardTitle className="text-2xl tabular-nums text-emerald-700">
-                  +{formatCurrency(summary.allowance)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                Position Allowance + Site Earnings
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Total Deductions (incl. Alpha)</CardDescription>
-                <CardTitle className="text-2xl tabular-nums text-red-600">
+        <TabsContent value="summary" className="flex flex-col gap-4">
+          <Card>
+            <CardHeader>
+              <CardTitle>{data.site.name} — Payroll Summary</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-lg border p-4">
+                <p className="text-sm text-muted-foreground">Gross Payroll (Base + OT)</p>
+                <p className="mt-2 text-xl font-bold tabular-nums">{formatCurrency(summary.grossPayroll)}</p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm text-muted-foreground">Allowance</p>
+                <p className="mt-2 text-xl font-bold tabular-nums text-emerald-700">
+                  {formatCurrency(summary.allowance)}
+                </p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm text-muted-foreground">Deductions (incl. Alpha)</p>
+                <p className="mt-2 text-xl font-bold tabular-nums text-red-600">
                   -{formatCurrency(summary.deductions)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                Potongan tetap + Alpha + Adjustment
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader className="pb-2">
-                <CardDescription>Total Net Pay</CardDescription>
-                <CardTitle className="text-2xl tabular-nums text-primary">
+                </p>
+              </div>
+              <div className="rounded-lg border p-4">
+                <p className="text-sm text-muted-foreground">Total Net Pay</p>
+                <p className="mt-2 text-xl font-bold tabular-nums text-emerald-700">
                   {formatCurrency(summary.netPayroll)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
-                Termasuk lembur {formatCurrency(summary.overtime)}
-              </CardContent>
-            </Card>
-          </div>
+                </p>
+              </div>
+              <div className="rounded-lg border p-4 sm:col-span-2 lg:col-span-4">
+                <p className="text-sm text-muted-foreground">Jadwal Cut-Off &amp; Karyawan Aktif</p>
+                <p className="mt-2 text-sm font-medium">
+                  {data.period.cutoffLabel} ({data.period.cutoffRange}) · {data.employees.length} karyawan aktif · Total lembur{' '}
+                  {formatCurrency(summary.overtime)}
+                </p>
+              </div>
+            </CardContent>
+          </Card>
         </TabsContent>
 
         {/* Tab 2: Employee Payroll (Default) */}
         <TabsContent value="employees">
           <Card>
             <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <CardTitle className="text-base">Employee Payroll — {data.period.monthLabel}</CardTitle>
-                <CardDescription>
-                  Perhitungan otomatis dari Attendance, Schedule, Leave, BKO, dan Site Rules.
-                </CardDescription>
-              </div>
+              <CardTitle className="text-base">Employee Payroll — {data.period.monthLabel}</CardTitle>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>
                   <Download className="mr-1.5 h-4 w-4" />
@@ -920,17 +906,13 @@ export default function SitePayrollDetailsPage({
           </Card>
         </TabsContent>
 
-        {/* Tab 3: Site Rules */}
-        <TabsContent value="rules">
+        {/* Tab 3: Rules & Adjustments */}
+        <TabsContent value="rules-adjustments" className="flex flex-col gap-6">
           <SiteRulesTab
             data={data}
             isLocked={isLocked}
             onToggleSiteRule={handleToggleSiteRule}
           />
-        </TabsContent>
-
-        {/* Tab 4: Adjustments */}
-        <TabsContent value="adjustments">
           <SiteAdjustmentsTab
             data={data}
             isLocked={isLocked}
@@ -947,7 +929,7 @@ export default function SitePayrollDetailsPage({
           />
         </TabsContent>
 
-        {/* Tab 5: Issues & Validation */}
+        {/* Tab 4: Issues & Validation */}
         <TabsContent value="issues">
           <SiteValidationTab
             issues={data.issues}
@@ -957,14 +939,11 @@ export default function SitePayrollDetailsPage({
           />
         </TabsContent>
 
-        {/* Tab 6: Audit Log */}
+        {/* Tab 5: Audit Log */}
         <TabsContent value="audit">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Audit Log Aktivitas Payroll</CardTitle>
-              <CardDescription>
-                Riwayat cut-off, perubahan site rules, edit manual, import Excel, dan finalize periode.
-              </CardDescription>
             </CardHeader>
             <CardContent className="p-0">
               {data.auditLogs.length === 0 ? (
@@ -1005,14 +984,11 @@ export default function SitePayrollDetailsPage({
           </Card>
         </TabsContent>
 
-        {/* Tab 7: Finalize & Lock */}
+        {/* Tab 6: Finalize & Lock */}
         <TabsContent value="finalize">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Finalize &amp; Lock Payroll</CardTitle>
-              <CardDescription>
-                Setelah di-Finalize &amp; Lock, semua nilai payroll untuk {data.period.monthLabel} bersifat final, dibekukan, dan siap diteruskan ke Payroll Slip.
-              </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-5">
               <div className="grid gap-4 rounded-lg border bg-muted/20 p-4 sm:grid-cols-3">

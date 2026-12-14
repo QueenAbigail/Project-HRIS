@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import {
   Select,
@@ -64,9 +64,6 @@ export function SiteRulesTab({
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Site Earnings (Tunjangan Site)</CardTitle>
-          <CardDescription>
-            Aktifkan rule dari Manage Salary untuk otomatis dihitung ke seluruh karyawan atau jabatan tertentu di site ini.
-          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {data.siteRules.masterEarnings.length === 0 ? (
@@ -149,9 +146,6 @@ export function SiteRulesTab({
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Site Deductions (BPJS &amp; Potongan)</CardTitle>
-          <CardDescription>
-            Aktifkan rule dari Manage Deduction untuk site ini. Tipe persentase dihitung dari Base Salary saja.
-          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {data.siteRules.masterDeductions.length === 0 ? (

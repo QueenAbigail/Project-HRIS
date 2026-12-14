@@ -1,6 +1,6 @@
 'use client'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import {
   Table,
@@ -31,12 +31,7 @@ export function SiteAdjustmentsTab({
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <CardTitle className="text-base">Individual Adjustments (Bonus, Lembur, Potongan)</CardTitle>
-          <CardDescription>
-            Tambahkan bonus, lembur tambahan, atau potongan khusus (mis. kasbon) untuk karyawan tertentu di periode ini.
-          </CardDescription>
-        </div>
+        <CardTitle className="text-base">Individual Adjustments (Bonus, Lembur, Potongan)</CardTitle>
         <Button size="sm" disabled={isLocked} onClick={onOpenAddAdjustment}>
           <Plus className="mr-1.5 h-4 w-4" />
           Add Adjustment
