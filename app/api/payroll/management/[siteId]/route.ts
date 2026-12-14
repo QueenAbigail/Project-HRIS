@@ -4,7 +4,9 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   buildSiteValidationIssues,
+  checkSitePayrollStaleness,
   ensureSitePeriod,
+  getLastSyncedTimestamp,
   isValidMonthKey,
   normalizeCutoffDay,
   resolveSitePeriodWindow,
@@ -36,7 +38,7 @@ export async function GET(
   try {
     const site = await prisma.site.findUnique({
       where: { id: siteId },
-      select: { id: true, name: true, code: true, cutoffDay: true },
+      select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
     })
     if (!site) {
       return NextResponse.json({ error: 'Site not found' }, { status: 404 })
@@ -44,28 +46,40 @@ export async function GET(
 
     const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, { monthKey })
     let period = await ensureSitePeriod(site.id, window)
+    let didInitialSync = false
 
+    // Initialize only when period has zero saved calculations yet; otherwise render saved snapshot instantly
+    // and signal background auto-sync if any attendance/schedule/rule input is newer.
     if (!period.lockedAt) {
-      const synced = await syncSitePayrollCalculations({
-        siteId: site.id,
-        monthKey: window.monthKey,
-        actorId: user.id,
-        actorName: user.name,
-        recordAuditLog: false,
+      const existingCalcCount = await prisma.payrollCalculation.count({
+        where: { payrollPeriodId: period.id },
       })
-      period = synced.period
+      if (existingCalcCount === 0) {
+        const synced = await syncSitePayrollCalculations({
+          siteId: site.id,
+          monthKey: window.monthKey,
+          actorId: user.id,
+          actorName: user.name,
+          recordAuditLog: false,
+        })
+        period = synced.period
+        didInitialSync = true
+      }
     }
 
     const [
       calculations,
-      sitePositions,
+      activeEmployees,
+      schedules,
+      attendances,
+      salaryBase,
+      salaryRules,
       masterEarnings,
       earningAssignments,
       masterDeductions,
       deductionAssignments,
       bonuses,
       auditLogs,
-      issues,
     ] = await Promise.all([
       prisma.payrollCalculation.findMany({
         where: { payrollPeriodId: period.id },
@@ -84,9 +98,53 @@ export async function GET(
         orderBy: { user: { name: 'asc' } },
       }),
       prisma.user.findMany({
-        where: { siteId: site.id, status: 'ACTIVE', positionId: { not: null } },
-        select: { positionId: true, position: true, positionRef: { select: { id: true, value: true } } },
-        distinct: ['positionId'],
+        where: { siteId: site.id, status: 'ACTIVE' },
+        select: {
+          id: true,
+          name: true,
+          position: true,
+          positionId: true,
+          joinDate: true,
+          updatedAt: true,
+          positionRef: { select: { id: true, value: true } },
+        },
+        orderBy: { name: 'asc' },
+      }),
+      prisma.schedule.findMany({
+        where: {
+          employee: { siteId: site.id },
+          scheduleDate: { gte: window.startDate, lte: window.endDate },
+        },
+        select: {
+          employeeId: true,
+          scheduleDate: true,
+          updatedAt: true,
+          shift: { select: { code: true, name: true, startTime: true, endTime: true } },
+        },
+      }),
+      prisma.attendance.findMany({
+        where: {
+          user: { siteId: site.id },
+          date: { gte: window.startDate, lte: window.endDate },
+        },
+        select: { userId: true, date: true, actualCheckIn: true, actualCheckOut: true },
+      }),
+      prisma.salaryBase.findFirst({
+        where: {
+          siteId: site.id,
+          effectiveDate: { lte: window.endDate },
+        },
+        orderBy: { effectiveDate: 'desc' },
+        select: { id: true, minimumWage: true },
+      }),
+      prisma.salaryRule.findMany({
+        where: {
+          siteId: site.id,
+          status: 'active',
+          effectiveDate: { lte: window.endDate },
+          OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
+        },
+        select: { positionId: true },
       }),
       prisma.payrollEarning.findMany({
         where: { status: 'active' },
@@ -115,8 +173,48 @@ export async function GET(
         orderBy: { createdAt: 'desc' },
         take: 100,
       }),
-      buildSiteValidationIssues(site.id, window, period.notes),
     ])
+
+    let maxUserUpdatedAt: Date | null = null
+    const positionMap = new Map<string, string>()
+    for (const emp of activeEmployees) {
+      if (!maxUserUpdatedAt || emp.updatedAt > maxUserUpdatedAt) {
+        maxUserUpdatedAt = emp.updatedAt
+      }
+      if (emp.positionId && !positionMap.has(emp.positionId)) {
+        positionMap.set(emp.positionId, emp.positionRef?.value ?? emp.position ?? 'Unknown Position')
+      }
+    }
+
+    const [issues, needsBackgroundSync] = await Promise.all([
+      buildSiteValidationIssues(site.id, window, period.notes, prisma, {
+        employees: activeEmployees,
+        schedules,
+        attendances,
+        salaryBase,
+        salaryRules,
+        calculations,
+      }),
+      period.lockedAt || didInitialSync
+        ? Promise.resolve(false)
+        : checkSitePayrollStaleness({
+            siteId: site.id,
+            siteTimezone: site.timezone,
+            window,
+            periodId: period.id,
+            periodNotes: period.notes,
+            calculations,
+            preloaded: {
+              activeEmployeeCount: activeEmployees.length,
+              maxUserUpdatedAt,
+              schedules,
+              attendances,
+            },
+          }),
+    ])
+
+    const lastSyncedTs = getLastSyncedTimestamp(period.notes, calculations)
+    const lastSyncedAt = lastSyncedTs > 0 ? new Date(lastSyncedTs).toISOString() : null
 
     const userMap = new Map(calculations.map((c) => [c.userId, c.user]))
 
@@ -174,12 +272,10 @@ export async function GET(
         lockedBy: period.lockedBy,
         lockedAt: period.lockedAt ? period.lockedAt.toISOString() : null,
       },
-      positions: sitePositions
-        .filter((p) => p.positionId)
-        .map((p) => ({
-          id: p.positionId!,
-          name: p.positionRef?.value ?? p.position ?? 'Unknown Position',
-        })),
+      positions: Array.from(positionMap.entries()).map(([id, name]) => ({
+        id,
+        name,
+      })),
       employees,
       siteRules: {
         masterEarnings: masterEarnings.map((e) => ({
@@ -227,6 +323,8 @@ export async function GET(
         action: l.action,
         summary: l.summary,
       })),
+      needsBackgroundSync,
+      lastSyncedAt,
     })
   } catch (err) {
     console.error('[v0] Failed to load site payroll details:', err)

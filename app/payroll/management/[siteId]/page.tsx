@@ -1,9 +1,8 @@
 'use client'
 
-import { use, useMemo, useState } from 'react'
+import { use, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
-import * as XLSX from 'xlsx'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -162,7 +161,33 @@ export default function SitePayrollDetailsPage({
   const apiUrl = monthParam
     ? `/api/payroll/management/${siteId}?month=${encodeURIComponent(monthParam)}`
     : `/api/payroll/management/${siteId}`
-  const { data, error, isLoading, mutate } = useSWR(apiUrl, fetcher)
+  const { data, error, isLoading, mutate } = useSWR(apiUrl, fetcher, {
+    revalidateOnFocus: false,
+    dedupingInterval: 30_000,
+  })
+  const backgroundSyncKeyRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!data?.needsBackgroundSync || data.period.isLocked) return
+    const syncKey = `${siteId}:${data.period.monthKey}:${data.lastSyncedAt ?? 'initial'}`
+    if (backgroundSyncKeyRef.current === syncKey) return
+    backgroundSyncKeyRef.current = syncKey
+
+    let cancelled = false
+    fetch(`/api/payroll/management/${siteId}/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ monthKey: data.period.monthKey, background: true }),
+    })
+      .then((res) => (res.ok ? mutate() : undefined))
+      .catch(() => {
+        if (!cancelled) backgroundSyncKeyRef.current = null
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [data?.needsBackgroundSync, data?.period.isLocked, data?.period.monthKey, data?.lastSyncedAt, siteId, mutate])
 
   const [activeTab, setActiveTab] = useState('employees')
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
@@ -405,8 +430,9 @@ export default function SitePayrollDetailsPage({
     }
   }
 
-  const handleDownloadTemplate = () => {
+  const handleDownloadTemplate = async () => {
     if (!data) return
+    const XLSX = await import('xlsx')
     const rows = data.employees.map((e) => ({
       employeeCode: e.employeeCode ?? '',
       name: e.name,
@@ -428,7 +454,7 @@ export default function SitePayrollDetailsPage({
     if (!file) return
     setImportFileName(file.name)
     try {
-      const buf = await file.arrayBuffer()
+      const [XLSX, buf] = await Promise.all([import('xlsx'), file.arrayBuffer()])
       const wb = XLSX.read(buf, { type: 'array' })
       const sheetName = wb.SheetNames[0]
       if (!sheetName) {

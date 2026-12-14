@@ -49,8 +49,17 @@ interface RemoveTarget {
   row: PositionRow
 }
 
-export function PositionSalaryTab() {
-  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
+export function PositionSalaryTab({
+  initialData,
+}: {
+  initialData?: PositionSalaryResponse
+}) {
+  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher, {
+    fallbackData: initialData,
+    revalidateOnFocus: false,
+    dedupingInterval: 30_000,
+    revalidateOnMount: !initialData,
+  })
   const [editing, setEditing] = useState<AllowanceTarget | null>(null)
   const [removing, setRemoving] = useState<RemoveTarget | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)

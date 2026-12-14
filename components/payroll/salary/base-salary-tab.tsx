@@ -20,8 +20,17 @@ async function fetcher(url: string): Promise<SalaryBaseResponse> {
   return body
 }
 
-export function BaseSalaryTab() {
-  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
+export function BaseSalaryTab({
+  initialData,
+}: {
+  initialData?: SalaryBaseResponse
+}) {
+  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher, {
+    fallbackData: initialData,
+    revalidateOnFocus: false,
+    dedupingInterval: 30_000,
+    revalidateOnMount: !initialData,
+  })
   const [editingSite, setEditingSite] = useState<SiteWage | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
 

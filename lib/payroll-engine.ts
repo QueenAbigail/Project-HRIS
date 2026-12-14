@@ -70,6 +70,7 @@ export interface SiteValidationIssue {
 export interface PeriodNotesMeta {
   cutoffDay?: CutoffOption
   followPrevCutoff?: boolean
+  lastSyncedAt?: string
   acknowledgedIssues?: Record<
     string,
     {
@@ -1096,6 +1097,17 @@ export async function syncSitePayrollCalculations(options: {
       })
     }
 
+    const syncedMeta: PeriodNotesMeta = {
+      ...parsePeriodNotesMeta(period.notes ?? freshPeriod.notes),
+      cutoffDay: window.cutoffDay,
+      followPrevCutoff: window.followPrevCutoff,
+      lastSyncedAt: new Date().toISOString(),
+    }
+    period = await tx.payrollPeriod.update({
+      where: { id: period.id },
+      data: { notes: JSON.stringify(syncedMeta) },
+    })
+
     return {
       period,
       window,
@@ -1110,55 +1122,293 @@ export async function syncSitePayrollCalculations(options: {
   return prisma.$transaction(runInTx, { timeout: 30000 })
 }
 
+export function getLastSyncedTimestamp(
+  periodNotes: string | null | undefined,
+  calculations: Array<{ calculatedAt: Date }>,
+): number {
+  const meta = parsePeriodNotesMeta(periodNotes)
+  const metaTs = meta.lastSyncedAt ? Date.parse(meta.lastSyncedAt) : 0
+  let maxCalcTs = Number.isFinite(metaTs) ? metaTs : 0
+  for (const c of calculations) {
+    const ts = c.calculatedAt.getTime()
+    if (ts > maxCalcTs) maxCalcTs = ts
+  }
+  return maxCalcTs
+}
+
+export interface SiteValidationPreloadedInputs {
+  employees: Array<{ id: string; name: string; positionId: string | null; joinDate: Date | null }>
+  schedules: Array<{
+    employeeId: string
+    scheduleDate: Date
+    shift: { code: string | null; name: string | null }
+  }>
+  attendances: Array<{ date: Date }>
+  salaryBase: { id: string; minimumWage: Prisma.Decimal | number } | null
+  salaryRules: Array<{ positionId: string }>
+  calculations: Array<{ userId: string; source: string; baseSalary: Prisma.Decimal | number }>
+}
+
+export async function checkSitePayrollStaleness(params: {
+  siteId: string
+  siteTimezone?: string | null
+  window: PeriodWindow
+  periodId: string
+  periodNotes: string | null | undefined
+  calculations: Array<{ userId: string; calculatedAt: Date }>
+  preloaded?: {
+    activeEmployeeCount: number
+    maxUserUpdatedAt: Date | null
+    schedules: Array<{
+      employeeId: string
+      scheduleDate: Date
+      updatedAt: Date
+      shift: { code: string | null; name: string | null; startTime: string; endTime: string }
+    }>
+    attendances: Array<{
+      userId: string
+      date: Date
+      actualCheckIn: Date | null
+      actualCheckOut: Date | null
+    }>
+  }
+  db?: Prisma.TransactionClient | typeof prisma
+}): Promise<boolean> {
+  const db = params.db ?? prisma
+  const { siteId, window, periodId, periodNotes, calculations } = params
+
+  if (calculations.length === 0) {
+    const activeCount = params.preloaded
+      ? params.preloaded.activeEmployeeCount
+      : await db.user.count({ where: { siteId, status: 'ACTIVE' } })
+    return activeCount > 0
+  }
+
+  const lastSyncedTs = getLastSyncedTimestamp(periodNotes, calculations)
+  if (lastSyncedTs <= 0) return true
+
+  const [
+    userAgg,
+    schedAgg,
+    attAgg,
+    leaveAgg,
+    bkoAgg,
+    swapAgg,
+    salaryBaseAgg,
+    salaryRuleAgg,
+    earningAgg,
+    earningAssignAgg,
+    deductionAgg,
+    deductionAssignAgg,
+    overtimeAgg,
+    holidayAgg,
+    bonusAgg,
+  ] = await Promise.all([
+    params.preloaded
+      ? Promise.resolve({
+          _count: { _all: params.preloaded.activeEmployeeCount },
+          _max: { updatedAt: params.preloaded.maxUserUpdatedAt },
+        })
+      : db.user.aggregate({
+          where: { siteId, status: 'ACTIVE' },
+          _count: { _all: true },
+          _max: { updatedAt: true },
+        }),
+    params.preloaded
+      ? Promise.resolve(null)
+      : db.schedule.aggregate({
+          where: {
+            employee: { siteId },
+            scheduleDate: { gte: window.startDate, lte: window.endDate },
+          },
+          _max: { updatedAt: true },
+        }),
+    params.preloaded
+      ? Promise.resolve(null)
+      : db.attendance.aggregate({
+          where: {
+            user: { siteId },
+            date: { gte: window.startDate, lte: window.endDate },
+          },
+          _max: { actualCheckIn: true, actualCheckOut: true },
+        }),
+    db.leave.aggregate({
+      where: {
+        user: { siteId },
+        status: 'Approved',
+        startDate: { lte: window.endDate },
+        endDate: { gte: window.startDate },
+      },
+      _max: { updatedAt: true },
+    }),
+    db.bkoAssignment.aggregate({
+      where: {
+        status: 'Aktif',
+        substitute: { siteId },
+        leave: {
+          status: 'Approved',
+          startDate: { lte: window.endDate },
+          endDate: { gte: window.startDate },
+        },
+      },
+      _max: { updatedAt: true },
+    }),
+    db.shiftSwap.aggregate({
+      where: {
+        siteId,
+        status: 'Approved',
+        swapDate: { gte: window.startDate, lte: window.endDate },
+      },
+      _max: { updatedAt: true },
+    }),
+    db.salaryBase.aggregate({
+      where: { siteId, effectiveDate: { lte: window.endDate } },
+      _max: { updatedAt: true },
+    }),
+    db.salaryRule.aggregate({
+      where: { siteId, effectiveDate: { lte: window.endDate } },
+      _max: { updatedAt: true },
+    }),
+    db.payrollEarning.aggregate({ _max: { updatedAt: true } }),
+    db.payrollEarningAssignment.aggregate({ where: { siteId }, _max: { updatedAt: true } }),
+    db.deductionRule.aggregate({ _max: { updatedAt: true } }),
+    db.deductionRuleSiteAssignment.aggregate({ where: { siteId }, _max: { updatedAt: true } }),
+    db.overtimeRule.aggregate({ _max: { updatedAt: true } }),
+    db.payrollNationalHoliday.aggregate({ _max: { updatedAt: true } }),
+    db.payrollBonus.aggregate({ where: { payrollPeriodId: periodId }, _max: { updatedAt: true } }),
+  ])
+
+  if (userAgg._count._all !== calculations.length) {
+    return true
+  }
+
+  let maxScheduleTs = schedAgg?._max.updatedAt?.getTime() ?? 0
+  let maxAttTs = Math.max(
+    attAgg?._max.actualCheckIn?.getTime() ?? 0,
+    attAgg?._max.actualCheckOut?.getTime() ?? 0,
+  )
+
+  if (params.preloaded) {
+    for (const s of params.preloaded.schedules) {
+      const ts = s.updatedAt.getTime()
+      if (ts > maxScheduleTs) maxScheduleTs = ts
+    }
+    for (const a of params.preloaded.attendances) {
+      const ci = a.actualCheckIn?.getTime() ?? 0
+      const co = a.actualCheckOut?.getTime() ?? 0
+      if (ci > maxAttTs) maxAttTs = ci
+      if (co > maxAttTs) maxAttTs = co
+    }
+  }
+
+  const timestamps = [
+    userAgg._max.updatedAt?.getTime() ?? 0,
+    maxScheduleTs,
+    maxAttTs,
+    leaveAgg._max.updatedAt?.getTime() ?? 0,
+    bkoAgg._max.updatedAt?.getTime() ?? 0,
+    swapAgg._max.updatedAt?.getTime() ?? 0,
+    salaryBaseAgg._max.updatedAt?.getTime() ?? 0,
+    salaryRuleAgg._max.updatedAt?.getTime() ?? 0,
+    earningAgg._max.updatedAt?.getTime() ?? 0,
+    earningAssignAgg._max.updatedAt?.getTime() ?? 0,
+    deductionAgg._max.updatedAt?.getTime() ?? 0,
+    deductionAssignAgg._max.updatedAt?.getTime() ?? 0,
+    overtimeAgg._max.updatedAt?.getTime() ?? 0,
+    holidayAgg._max.updatedAt?.getTime() ?? 0,
+    bonusAgg._max.updatedAt?.getTime() ?? 0,
+  ]
+
+  if (timestamps.some((ts) => ts > lastSyncedTs)) {
+    return true
+  }
+
+  // Check if any non-off scheduled shift crossed its end time between lastSyncedTs and now without check-in
+  if (params.preloaded && params.preloaded.schedules.length > 0) {
+    const nowMs = Date.now()
+    const tzOffsetHours = getSiteTzOffsetHours(params.siteTimezone)
+    const attByEmpDate = new Set<string>()
+    for (const a of params.preloaded.attendances) {
+      attByEmpDate.add(`${a.userId}|${toIsoDate(a.date)}`)
+    }
+    for (const s of params.preloaded.schedules) {
+      if (isOffShift(s.shift)) continue
+      const dateIso = toIsoDate(s.scheduleDate)
+      if (attByEmpDate.has(`${s.employeeId}|${dateIso}`)) continue
+      const span = parseShiftSpan(s.shift.startTime, s.shift.endTime)
+      const [y, m, d] = dateIso.split('-').map(Number)
+      const shiftEndUtcMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0) + span.endMin * 60_000 - tzOffsetHours * 3_600_000
+      if (shiftEndUtcMs > lastSyncedTs && shiftEndUtcMs <= nowMs) {
+        return true
+      }
+    }
+  }
+
+  return false
+}
+
 export async function buildSiteValidationIssues(
   siteId: string,
   window: PeriodWindow,
   periodNotes: string | null | undefined,
   db: Prisma.TransactionClient | typeof prisma = prisma,
+  preloaded?: Partial<SiteValidationPreloadedInputs>,
 ): Promise<SiteValidationIssue[]> {
   const [employees, schedules, attendances, salaryBase, salaryRules, calculations] = await Promise.all([
-    db.user.findMany({
-      where: { siteId, status: 'ACTIVE' },
-      select: { id: true, name: true, positionId: true, joinDate: true },
-      orderBy: { name: 'asc' },
-    }),
-    db.schedule.findMany({
-      where: {
-        employee: { siteId },
-        scheduleDate: { gte: window.startDate, lte: window.endDate },
-      },
-      select: { employeeId: true, scheduleDate: true, shift: { select: { code: true, name: true } } },
-    }),
-    db.attendance.findMany({
-      where: {
-        user: { siteId },
-        date: { gte: window.startDate, lte: window.endDate },
-      },
-      select: { date: true },
-    }),
-    db.salaryBase.findFirst({
-      where: {
-        siteId,
-        effectiveDate: { lte: window.endDate },
-      },
-      orderBy: { effectiveDate: 'desc' },
-      select: { id: true, minimumWage: true },
-    }),
-    db.salaryRule.findMany({
-      where: {
-        siteId,
-        status: 'active',
-        effectiveDate: { lte: window.endDate },
-        OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
-      },
-      select: { positionId: true },
-    }),
-    db.payrollCalculation.findMany({
-      where: {
-        payrollPeriod: { siteId, month: window.monthDate },
-      },
-      select: { userId: true, source: true, baseSalary: true },
-    }),
+    preloaded?.employees
+      ? Promise.resolve(preloaded.employees)
+      : db.user.findMany({
+          where: { siteId, status: 'ACTIVE' },
+          select: { id: true, name: true, positionId: true, joinDate: true },
+          orderBy: { name: 'asc' },
+        }),
+    preloaded?.schedules
+      ? Promise.resolve(preloaded.schedules)
+      : db.schedule.findMany({
+          where: {
+            employee: { siteId },
+            scheduleDate: { gte: window.startDate, lte: window.endDate },
+          },
+          select: { employeeId: true, scheduleDate: true, shift: { select: { code: true, name: true } } },
+        }),
+    preloaded?.attendances
+      ? Promise.resolve(preloaded.attendances)
+      : db.attendance.findMany({
+          where: {
+            user: { siteId },
+            date: { gte: window.startDate, lte: window.endDate },
+          },
+          select: { date: true },
+        }),
+    preloaded?.salaryBase !== undefined
+      ? Promise.resolve(preloaded.salaryBase)
+      : db.salaryBase.findFirst({
+          where: {
+            siteId,
+            effectiveDate: { lte: window.endDate },
+          },
+          orderBy: { effectiveDate: 'desc' },
+          select: { id: true, minimumWage: true },
+        }),
+    preloaded?.salaryRules
+      ? Promise.resolve(preloaded.salaryRules)
+      : db.salaryRule.findMany({
+          where: {
+            siteId,
+            status: 'active',
+            effectiveDate: { lte: window.endDate },
+            OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
+          },
+          select: { positionId: true },
+        }),
+    preloaded?.calculations
+      ? Promise.resolve(preloaded.calculations)
+      : db.payrollCalculation.findMany({
+          where: {
+            payrollPeriod: { siteId, month: window.monthDate },
+          },
+          select: { userId: true, source: true, baseSalary: true },
+        }),
   ])
 
   const meta = parsePeriodNotesMeta(periodNotes)

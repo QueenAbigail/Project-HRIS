@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import useSWR from 'swr'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -43,7 +43,7 @@ const fetcher = async (url: string) => {
   const res = await fetch(url)
   const data = await res.json()
   if (!res.ok) throw new Error(data.error ?? 'Gagal memuat data payroll')
-  return data as { sites: SiteManagementRow[] }
+  return data as { sites: SiteManagementRow[]; staleSiteIds?: string[] }
 }
 
 const statusMeta: Record<
@@ -72,7 +72,34 @@ function escapeCsv(val: string | number): string {
 
 export default function PayrollManagementPage() {
   const router = useRouter()
-  const { data, error, isLoading } = useSWR('/api/payroll/management', fetcher)
+  const { data, error, isLoading, mutate } = useSWR('/api/payroll/management', fetcher, {
+    revalidateOnFocus: false,
+    dedupingInterval: 30_000,
+  })
+  const syncedStaleSigRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const staleIds = data?.staleSiteIds ?? []
+    if (staleIds.length === 0) return
+    const sig = staleIds.join(',')
+    if (syncedStaleSigRef.current === sig) return
+    syncedStaleSigRef.current = sig
+
+    let cancelled = false
+    fetch('/api/payroll/management', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ siteIds: staleIds, background: true }),
+    })
+      .then((res) => (res.ok ? mutate() : undefined))
+      .catch(() => {
+        if (!cancelled) syncedStaleSigRef.current = null
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [data?.staleSiteIds, mutate])
 
   const groupedByMonth = useMemo(() => {
     const sites = data?.sites ?? []

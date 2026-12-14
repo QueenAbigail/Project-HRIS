@@ -153,4 +153,6 @@ export interface SiteDetailResponse {
   adjustments: SiteAdjustmentItem[]
   issues: SiteIssueItem[]
   auditLogs: SiteAuditLogItem[]
+  needsBackgroundSync?: boolean
+  lastSyncedAt?: string | null
 }

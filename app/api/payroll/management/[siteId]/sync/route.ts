@@ -7,6 +7,7 @@ import { syncSitePayrollCalculations } from '@/lib/payroll-engine'
 const syncSchema = z.object({
   monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
   forceOverwriteEdited: z.boolean().optional(),
+  background: z.boolean().optional(),
 })
 
 export async function POST(
@@ -33,6 +34,7 @@ export async function POST(
       actorId: user.id,
       actorName: user.name,
       forceOverwriteEdited: Boolean(parsed.data.forceOverwriteEdited),
+      recordAuditLog: !parsed.data.background,
     })
     return NextResponse.json({
       syncedCount: result.syncedCount,
