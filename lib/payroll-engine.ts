@@ -161,14 +161,47 @@ export function parsePeriodNotesMeta(notes: string | null | undefined): PeriodNo
   }
 }
 
-function parseShiftHours(startTime: string, endTime: string): number {
-  const [sh, sm] = startTime.split(':').map(Number)
-  const [eh, em] = endTime.split(':').map(Number)
-  if (!Number.isFinite(sh) || !Number.isFinite(eh)) return 8
-  const startMin = sh * 60 + (Number.isFinite(sm) ? sm : 0)
-  let endMin = eh * 60 + (Number.isFinite(em) ? em : 0)
-  if (endMin <= startMin) endMin += 24 * 60
-  return Math.max(1, Math.round(((endMin - startMin) / 60) * 100) / 100)
+function parseClockMinutes(timeStr: string): number | null {
+  const parts = timeStr.trim().split(':')
+  if (parts.length < 2) return null
+  const h = Number(parts[0])
+  const m = Number(parts[1])
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return null
+  return h * 60 + m
+}
+
+function parseShiftSpan(
+  startTime: string,
+  endTime: string,
+): { hours: number; startMin: number; endMin: number; crossesMidnight: boolean } {
+  const startMin = parseClockMinutes(startTime)
+  const rawEndMin = parseClockMinutes(endTime)
+  if (startMin === null || rawEndMin === null) {
+    return { hours: 8, startMin: 8 * 60, endMin: 16 * 60, crossesMidnight: false }
+  }
+  const crossesMidnight = rawEndMin <= startMin
+  const endMin = crossesMidnight ? rawEndMin + 24 * 60 : rawEndMin
+  const hours = Math.max(1, Math.round(((endMin - startMin) / 60) * 100) / 100)
+  return { hours, startMin, endMin, crossesMidnight }
+}
+
+function getSiteTzOffsetHours(timezone?: string | null): number {
+  const tz = (timezone ?? 'WIB').trim().toUpperCase()
+  if (tz === 'WITA') return 8
+  if (tz === 'WIT') return 9
+  return 7
+}
+
+function hasShiftEnded(
+  dateIso: string,
+  endMin: number,
+  tzOffsetHours: number,
+  nowMs: number,
+): boolean {
+  const [y, m, d] = dateIso.split('-').map(Number)
+  const utcMidnightMs = Date.UTC(y, m - 1, d, 0, 0, 0, 0)
+  const shiftEndUtcMs = utcMidnightMs + endMin * 60_000 - tzOffsetHours * 3_600_000
+  return shiftEndUtcMs <= nowMs
 }
 
 function isOffShift(shift: { code?: string | null; name?: string | null }): boolean {
@@ -234,9 +267,11 @@ export async function syncSitePayrollCalculations(options: {
 
     const site = await tx.site.findUnique({
       where: { id: options.siteId },
-      select: { id: true, name: true, code: true, cutoffDay: true },
+      select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
     })
     if (!site) throw new Error('Site not found')
+    const tzOffsetHours = getSiteTzOffsetHours(site.timezone)
+    const nowMs = Date.now()
 
     const window = computePeriodWindow(site.cutoffDay, { monthKey: options.monthKey })
     const period = await ensureSitePeriod(site.id, window, tx)
@@ -290,7 +325,7 @@ export async function syncSitePayrollCalculations(options: {
         user: { siteId: site.id },
         date: { gte: window.startDate, lte: window.endDate },
       },
-      select: { userId: true, date: true, status: true, actualCheckIn: true },
+      select: { userId: true, date: true, status: true, actualCheckIn: true, actualCheckOut: true },
     }),
     tx.leave.findMany({
       where: {
@@ -379,18 +414,20 @@ export async function syncSitePayrollCalculations(options: {
   // Index schedules per user -> dateIso -> shift info
   const schedByUser = new Map<
     string,
-    Map<string, { hours: number; isOff: boolean }>
+    Map<string, { hours: number; endMin: number; isOff: boolean }>
   >()
   for (const s of schedules) {
     const dateIso = toIsoDate(s.scheduleDate)
     const off = isOffShift(s.shift)
-    const hours = off ? 0 : parseShiftHours(s.shiftStart || s.shift.startTime, s.shiftEnd || s.shift.endTime)
+    const span = off
+      ? { hours: 0, endMin: 24 * 60 }
+      : parseShiftSpan(s.shiftStart || s.shift.startTime, s.shiftEnd || s.shift.endTime)
     let userMap = schedByUser.get(s.employeeId)
     if (!userMap) {
       userMap = new Map()
       schedByUser.set(s.employeeId, userMap)
     }
-    userMap.set(dateIso, { hours, isOff: off })
+    userMap.set(dateIso, { hours: span.hours, endMin: span.endMin, isOff: off })
   }
 
   // Index attendances per user -> dateIso -> attended? (exclude LEAVE so leave never triggers overtime)
@@ -410,7 +447,8 @@ export async function syncSitePayrollCalculations(options: {
     const isPresent =
       a.status === 'PRESENT' ||
       a.status === 'LATE' ||
-      a.actualCheckIn !== null
+      a.actualCheckIn !== null ||
+      a.actualCheckOut !== null
     if (isPresent) {
       let set = attByUser.get(a.userId)
       if (!set) {
@@ -499,7 +537,6 @@ export async function syncSitePayrollCalculations(options: {
     bonusesByUser.set(b.userId, cur)
   }
 
-  const todayIso = toIsoDate(new Date())
   let syncedCount = 0
   let skippedProtectedCount = 0
   const pendingUpserts: Array<{
@@ -514,6 +551,9 @@ export async function syncSitePayrollCalculations(options: {
       earningsAmount: number
       overtimeEarnings: number
       bonusAmount: number
+      fixedOtHours: number
+      holidayOtHours: number
+      bkoOtHours: number
       totalDeductions: number
       grossSalary: number
       netPay: number
@@ -553,6 +593,8 @@ export async function syncSitePayrollCalculations(options: {
     }
   }> = []
 
+  const fixedTierRules = otTiers.fixed.length > 0 ? otTiers.fixed : otTiers.bko
+
   for (const emp of employees) {
     const existing = existingMap.get(emp.id)
     if (
@@ -563,49 +605,6 @@ export async function syncSitePayrollCalculations(options: {
       skippedProtectedCount += 1
       continue
     }
-
-    const userSched = schedByUser.get(emp.id)
-    const userAtt = attByUser.get(emp.id) ?? new Set<string>()
-    const userAttLeaves = attLeaveByUser.get(emp.id) ?? new Set<string>()
-    const userLeaves = leaveDatesByUser.get(emp.id) ?? new Set<string>()
-
-    const workDays = Array.from(userSched?.entries() ?? []).filter(([, v]) => !v.isOff)
-    const hasSchedule = workDays.length > 0
-    const effectiveDays = hasSchedule ? workDays.length : 0
-
-    let presentDays = 0
-    let alphaDays = 0
-    let fixedOtHours = 0
-    let holidayOtHours = 0
-
-    if (hasSchedule) {
-      for (const [dateIso, sched] of workDays) {
-        const isAttended = userAtt.has(dateIso)
-        const isApprovedLeave = userLeaves.has(dateIso) || userAttLeaves.has(dateIso)
-        const isHoliday = holidayMap.has(dateIso)
-
-        if (isAttended || isApprovedLeave) {
-          presentDays += 1
-          if (isAttended) {
-            if (isHoliday) {
-              // OT National Holiday replaces Fixed OT on the same slot (no double counting)
-              holidayOtHours += sched.hours
-            } else if (sched.hours >= 12) {
-              fixedOtHours += 4
-            }
-          }
-        } else if (dateIso <= todayIso) {
-          alphaDays += 1
-        }
-      }
-    } else {
-      // Safety net: no schedule -> count attendance + leave days without deducting Alpha
-      const combined = new Set([...userAtt, ...userAttLeaves, ...userLeaves])
-      presentDays = combined.size
-    }
-
-    const bkoDays = bkoDaysByUser.get(emp.id) ?? 0
-    const bkoOtHours = bkoDays * 8
 
     // Match SalaryRule by positionId, with fallback to site SalaryBase (Position Allowance defaults to 0)
     const siteBaseWage = salaryBase ? Number(salaryBase.minimumWage) : 0
@@ -626,6 +625,58 @@ export async function syncSitePayrollCalculations(options: {
           : ruleBase
       : siteBaseWage
     const positionAllowance = matchedSalaryRule ? Number(matchedSalaryRule.positionAllowance) : 0
+    const hourlyRate = fullBaseSalary > 0 ? Math.round(fullBaseSalary / 173) : 0
+
+    const userSched = schedByUser.get(emp.id)
+    const userAtt = attByUser.get(emp.id) ?? new Set<string>()
+    const userAttLeaves = attLeaveByUser.get(emp.id) ?? new Set<string>()
+    const userLeaves = leaveDatesByUser.get(emp.id) ?? new Set<string>()
+
+    const workDays = Array.from(userSched?.entries() ?? []).filter(([, v]) => !v.isOff)
+    const hasSchedule = workDays.length > 0
+    const effectiveDays = hasSchedule ? workDays.length : 0
+
+    let presentDays = 0
+    let alphaDays = 0
+    let fixedOtHours = 0
+    let fixedOtAmount = 0
+    let holidayOtHours = 0
+    let holidayOtAmount = 0
+
+    if (hasSchedule) {
+      for (const [dateIso, sched] of workDays) {
+        const isAttended = userAtt.has(dateIso)
+        const isApprovedLeave = userLeaves.has(dateIso) || userAttLeaves.has(dateIso)
+        const isHoliday = holidayMap.has(dateIso)
+
+        if (isAttended || isApprovedLeave) {
+          presentDays += 1
+          if (isAttended) {
+            if (isHoliday) {
+              // OT National Holiday replaces Fixed OT on the same shift (tier resets per day)
+              holidayOtHours += sched.hours
+              holidayOtAmount += computeTieredOvertime(sched.hours, hourlyRate, otTiers.holiday)
+            } else if (sched.hours >= 12) {
+              // Fixed OT 4h per 12h shift (tier resets from Hour 1 on each attended shift)
+              fixedOtHours += 4
+              fixedOtAmount += computeTieredOvertime(4, hourlyRate, fixedTierRules)
+            }
+          }
+        } else if (hasShiftEnded(dateIso, sched.endMin, tzOffsetHours, nowMs)) {
+          // Cross-midnight night shifts (e.g. 19:00-07:00) only become Alpha after next-day end time
+          alphaDays += 1
+        }
+      }
+    } else {
+      // Safety net: no schedule -> count attendance + leave days without deducting Alpha
+      const combined = new Set([...userAtt, ...userAttLeaves, ...userLeaves])
+      presentDays = combined.size
+    }
+
+    const bkoDays = bkoDaysByUser.get(emp.id) ?? 0
+    const bkoOtHours = bkoDays * 8
+    const bkoOtAmount =
+      bkoDays > 0 ? bkoDays * computeTieredOvertime(8, hourlyRate, otTiers.bko) : 0
 
     // New Hire Prorate detection (joinDate inside cutoff range)
     const isNewHire = Boolean(
@@ -643,15 +694,6 @@ export async function syncSitePayrollCalculations(options: {
       !isNewHire && hasSchedule && effectiveDays > 0 && alphaDays > 0 && fullBaseSalary > 0
         ? Math.round((fullBaseSalary / effectiveDays) * alphaDays)
         : 0
-
-    const hourlyRate = fullBaseSalary > 0 ? Math.round(fullBaseSalary / 173) : 0
-    const fixedOtAmount = computeTieredOvertime(
-      fixedOtHours,
-      hourlyRate,
-      otTiers.fixed.length > 0 ? otTiers.fixed : otTiers.bko,
-    )
-    const holidayOtAmount = computeTieredOvertime(holidayOtHours, hourlyRate, otTiers.holiday)
-    const bkoOtAmount = computeTieredOvertime(bkoOtHours, hourlyRate, otTiers.bko)
 
     const empBonuses = bonusesByUser.get(emp.id) ?? {
       bonusTotal: 0,
@@ -785,6 +827,9 @@ export async function syncSitePayrollCalculations(options: {
       earningsAmount: number
       overtimeEarnings: number
       bonusAmount: number
+      fixedOtHours: number
+      holidayOtHours: number
+      bkoOtHours: number
       totalDeductions: number
       grossSalary: number
       netPay: number
@@ -824,6 +869,9 @@ export async function syncSitePayrollCalculations(options: {
         Number(existing.earningsAmount) === p.earningsAmount &&
         Number(existing.overtimeEarnings) === p.overtimeEarnings &&
         Number(existing.bonusAmount) === p.bonusAmount &&
+        Number(existing.fixedOtHours) === p.fixedOtHours &&
+        Number(existing.holidayOtHours) === p.holidayOtHours &&
+        Number(existing.bkoOtHours) === p.bkoOtHours &&
         Number(existing.totalDeductions) === p.totalDeductions &&
         Number(existing.grossSalary) === p.grossSalary &&
         Number(existing.netPay) === p.netPay &&

@@ -34,7 +34,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [sites, baseUpdates, ruleUpdates] = await Promise.all([
+    const [sites, baseUpdates, ruleUpdates, otRuleAgg, holidayAgg] = await Promise.all([
       prisma.site.findMany({
         select: {
           id: true,
@@ -57,7 +57,18 @@ export async function GET(req: NextRequest) {
         by: ['siteId'],
         _max: { updatedAt: true },
       }),
+      prisma.overtimeRule.aggregate({
+        _max: { updatedAt: true },
+      }),
+      prisma.payrollNationalHoliday.aggregate({
+        _max: { updatedAt: true },
+      }),
     ])
+
+    const globalRuleUpdatedTs = Math.max(
+      otRuleAgg._max.updatedAt?.getTime() ?? 0,
+      holidayAgg._max.updatedAt?.getTime() ?? 0,
+    )
 
     const salaryUpdatedBySite = new Map<string, number>()
     for (const row of [...baseUpdates, ...ruleUpdates]) {
@@ -110,7 +121,10 @@ export async function GET(req: NextRequest) {
           },
         })
 
-        const latestSalaryTs = salaryUpdatedBySite.get(site.id) ?? 0
+        const latestSalaryTs = Math.max(
+          salaryUpdatedBySite.get(site.id) ?? 0,
+          globalRuleUpdatedTs,
+        )
         const latestCalcTs = (period?.calculations ?? []).reduce(
           (max, c) => Math.max(max, c.calculatedAt.getTime()),
           0,
