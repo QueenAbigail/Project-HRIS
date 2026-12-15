@@ -13,7 +13,7 @@ interface SiteValidationTabProps {
   issues: SiteIssueItem[]
   isLocked: boolean
   onAcknowledge: (issueIds: string[], note?: string) => Promise<void>
-  onGoToEmployees: () => void
+  onGoToEmployees: (issue: SiteIssueItem) => void
 }
 
 type IssueFilter = 'all' | 'pending' | 'done'
@@ -244,13 +244,12 @@ export function SiteValidationTab({
                           </Link>
                         </Button>
                       )}
-                      {(issue.code === 'MISSING_EMPLOYEE_SCHEDULE' ||
-                        issue.code === 'NEW_HIRE_PRORATE') && (
+                      {issue.affectedEmployees.length > 0 && (
                         <Button
                           size="sm"
                           variant="ghost"
                           className="h-8 text-xs"
-                          onClick={onGoToEmployees}
+                          onClick={() => onGoToEmployees(issue)}
                         >
                           Lihat Karyawan
                         </Button>

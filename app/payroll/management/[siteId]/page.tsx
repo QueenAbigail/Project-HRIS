@@ -53,8 +53,10 @@ import {
   Lock,
   MoreHorizontal,
   RotateCcw,
+  Search,
   SlidersHorizontal,
   Upload,
+  X,
 } from 'lucide-react'
 import { cn, formatCurrency } from '@/lib/utils'
 import {
@@ -73,6 +75,7 @@ import type {
   CutoffDayValue,
   SiteDetailResponse,
   SiteEmployeeCalculation,
+  SiteIssueItem,
 } from '@/components/payroll/management/site-detail-api-types'
 
 const fetcher = async (url: string) => {
@@ -194,6 +197,12 @@ export default function SitePayrollDetailsPage({
   }, [data?.needsBackgroundSync, data?.period.isLocked, data?.period.monthKey, data?.lastSyncedAt, siteId, mutate])
 
   const [activeTab, setActiveTab] = useState('employees')
+  const [employeeSearch, setEmployeeSearch] = useState('')
+  const [employeeFilter, setEmployeeFilter] = useState<'all' | 'new_hire' | 'manual' | 'needs_action'>('all')
+  const [issueEmployeeFilter, setIssueEmployeeFilter] = useState<{
+    label: string
+    userIds: string[]
+  } | null>(null)
   const [banner, setBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null)
 
   // View Breakdown modal
@@ -256,6 +265,51 @@ export default function SitePayrollDetailsPage({
     () => (data?.issues ?? []).filter((i) => !i.acknowledged),
     [data?.issues],
   )
+
+  const filteredEmployees = useMemo(() => {
+    let list = data?.employees ?? []
+    if (issueEmployeeFilter) {
+      const targetIds = new Set(issueEmployeeFilter.userIds)
+      list = list.filter((emp) => targetIds.has(emp.userId))
+    }
+    if (employeeFilter === 'new_hire') {
+      list = list.filter((emp) => emp.isNewHire)
+    } else if (employeeFilter === 'manual') {
+      list = list.filter((emp) => emp.source !== 'auto')
+    } else if (employeeFilter === 'needs_action') {
+      list = list.filter((emp) => emp.needsHrAction)
+    }
+    const q = employeeSearch.trim().toLowerCase()
+    if (q) {
+      list = list.filter(
+        (emp) =>
+          emp.name.toLowerCase().includes(q) ||
+          (emp.employeeCode ?? '').toLowerCase().includes(q) ||
+          emp.position.toLowerCase().includes(q),
+      )
+    }
+    return list
+  }, [data?.employees, employeeFilter, employeeSearch, issueEmployeeFilter])
+
+  const hasActiveEmployeeFilter = Boolean(
+    employeeSearch.trim() || employeeFilter !== 'all' || issueEmployeeFilter,
+  )
+
+  const resetEmployeeFilters = () => {
+    setEmployeeSearch('')
+    setEmployeeFilter('all')
+    setIssueEmployeeFilter(null)
+  }
+
+  const handleGoToIssueEmployees = (issue: SiteIssueItem) => {
+    setEmployeeSearch('')
+    setEmployeeFilter('all')
+    setIssueEmployeeFilter({
+      label: issue.title,
+      userIds: issue.affectedEmployees.map((e) => e.userId),
+    })
+    setActiveTab('employees')
+  }
 
   const editPreview = useMemo(() => {
     if (!editingEmployee) return null
@@ -806,28 +860,94 @@ export default function SitePayrollDetailsPage({
         {/* Tab 2: Employee Payroll (Default) */}
         <TabsContent value="employees">
           <Card>
-            <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <CardTitle className="text-base">Employee Payroll — {data.period.monthLabel}</CardTitle>
-              <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>
-                  <Download className="mr-1.5 h-4 w-4" />
-                  Download Template
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={isLocked}
-                  onClick={() => {
-                    setParsedRows([])
-                    setImportFileName('')
-                    setExcelStrategy('keep_edited')
-                    setImportDialogOpen(true)
-                  }}
-                >
-                  <Upload className="mr-1.5 h-4 w-4" />
-                  Import Excel
-                </Button>
+            <CardHeader className="space-y-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <CardTitle className="text-base">Employee Payroll — {data.period.monthLabel}</CardTitle>
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {hasActiveEmployeeFilter
+                      ? `${filteredEmployees.length} dari ${data.employees.length} karyawan`
+                      : `${data.employees.length} karyawan`}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={handleDownloadTemplate}>
+                    <Download className="mr-1.5 h-4 w-4" />
+                    Download Template
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={isLocked}
+                    onClick={() => {
+                      setParsedRows([])
+                      setImportFileName('')
+                      setExcelStrategy('keep_edited')
+                      setImportDialogOpen(true)
+                    }}
+                  >
+                    <Upload className="mr-1.5 h-4 w-4" />
+                    Import Excel
+                  </Button>
+                </div>
               </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                <div className="relative flex-1">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    placeholder="Cari nama, kode karyawan, atau jabatan..."
+                    className="h-9 pl-9 pr-8"
+                    value={employeeSearch}
+                    onChange={(e) => setEmployeeSearch(e.target.value)}
+                  />
+                  {employeeSearch && (
+                    <button
+                      type="button"
+                      aria-label="Hapus pencarian"
+                      onClick={() => setEmployeeSearch('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  )}
+                </div>
+                <Select
+                  value={employeeFilter}
+                  onValueChange={(value) =>
+                    setEmployeeFilter(value as 'all' | 'new_hire' | 'manual' | 'needs_action')
+                  }
+                >
+                  <SelectTrigger className="h-9 w-full sm:w-[190px]">
+                    <SelectValue placeholder="Filter karyawan" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">Semua Karyawan</SelectItem>
+                    <SelectItem value="new_hire">New Hire (Prorate)</SelectItem>
+                    <SelectItem value="manual">Edited / Import Excel</SelectItem>
+                    <SelectItem value="needs_action">Perlu Dicek HR</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {issueEmployeeFilter && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-xs">
+                  <span className="text-muted-foreground">
+                    Menampilkan karyawan terkait issue:{' '}
+                    <strong className="font-medium text-foreground">{issueEmployeeFilter.label}</strong>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs"
+                    onClick={() => setIssueEmployeeFilter(null)}
+                  >
+                    <X className="mr-1 size-3" />
+                    Tampilkan Semua ({data.employees.length})
+                  </Button>
+                </div>
+              )}
             </CardHeader>
             <CardContent className="p-0">
               <div className="overflow-x-auto border-t">
@@ -852,8 +972,19 @@ export default function SitePayrollDetailsPage({
                           Belum ada karyawan aktif di site ini.
                         </TableCell>
                       </TableRow>
+                    ) : filteredEmployees.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={9} className="py-10 text-center">
+                          <div className="flex flex-col items-center gap-2 text-sm text-muted-foreground">
+                            <span>Tidak ada karyawan yang cocok dengan pencarian atau filter.</span>
+                            <Button type="button" variant="outline" size="sm" onClick={resetEmployeeFilters}>
+                              Reset Filter
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
                     ) : (
-                      data.employees.map((emp) => {
+                      filteredEmployees.map((emp) => {
                         const allowanceTotal = emp.positionAllowance + emp.earningsAmount
                         const deductionTotal = emp.alphaDeduction + emp.totalDeductions
                         return (
@@ -998,7 +1129,7 @@ export default function SitePayrollDetailsPage({
             issues={data.issues}
             isLocked={isLocked}
             onAcknowledge={handleAcknowledgeIssues}
-            onGoToEmployees={() => setActiveTab('employees')}
+            onGoToEmployees={handleGoToIssueEmployees}
           />
         </TabsContent>
 
