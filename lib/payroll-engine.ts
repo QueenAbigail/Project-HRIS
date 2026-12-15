@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client'
+import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import {
   addUtcDays,
@@ -409,81 +409,79 @@ export async function ensureSitePeriod(
   })
 }
 
-export async function syncSitePayrollCalculations(options: {
-  siteId: string
-  monthKey?: string | null
-  actorId?: string | null
-  actorName?: string | null
-  forceOverwriteEdited?: boolean
-  recordAuditLog?: boolean
-  tx?: Prisma.TransactionClient
-}) {
-  const runInTx = async (tx: Prisma.TransactionClient) => {
-    await tx.$executeRaw`SELECT id FROM sites WHERE id = ${options.siteId} FOR UPDATE`
+export interface ExternalSyncInputs {
+  employees: Array<{
+    id: string
+    employeeCode: string | null
+    name: string
+    position: string | null
+    positionId: string | null
+    joinDate: Date | null
+  }>
+  schedules: Array<{
+    employeeId: string
+    scheduleDate: Date
+    shiftStart: string | null
+    shiftEnd: string | null
+    shift: { code: string | null; name: string | null; startTime: string; endTime: string }
+  }>
+  attendances: Array<{
+    userId: string
+    date: Date
+    status: string
+    actualCheckIn: Date | null
+    actualCheckOut: Date | null
+  }>
+  leaves: Array<{
+    userId: string
+    startDate: Date
+    endDate: Date
+    leaveType: string
+  }>
+  bkoAssignments: Array<{
+    substituteId: string
+    leave: { startDate: Date; endDate: Date; workingDaysCount: number }
+  }>
+  shiftSwaps: Array<{
+    employeeFromId: string
+    employeeToId: string
+    swapDate: Date
+  }>
+  holidays: Array<{ date: Date; name: string }>
+  salaryBase: { minimumWage: Prisma.Decimal | number } | null
+  salaryRules: Array<{
+    positionId: string
+    salaryBaseId: string | null
+    minimumWage: Prisma.Decimal | number
+    baseSalary: Prisma.Decimal | number
+    positionAllowance: Prisma.Decimal | number
+  }>
+  overtimeRules: Array<{
+    type: string
+    hour: number
+    multiplier: Prisma.Decimal | number
+  }>
+}
 
-    const site = await tx.site.findUnique({
-      where: { id: options.siteId },
-      select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
-    })
-    if (!site) throw new Error('Site not found')
-    const tzOffsetHours = getSiteTzOffsetHours(site.timezone)
-    const nowMs = Date.now()
-
-    const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
-      monthKey: options.monthKey,
-      db: tx,
-    })
-    let period = await ensureSitePeriod(site.id, window, tx)
-
-    await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
-    const freshPeriod = await tx.payrollPeriod.findUnique({
-      where: { id: period.id },
-      select: { lockedAt: true, startDate: true, endDate: true, notes: true },
-    })
-    if (!freshPeriod || freshPeriod.lockedAt) {
-      throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
-    }
-
-    const freshMeta = parsePeriodNotesMeta(freshPeriod.notes)
-    if (
-      toIsoDate(freshPeriod.startDate) !== window.startIso ||
-      toIsoDate(freshPeriod.endDate) !== window.endIso ||
-      freshMeta.cutoffDay !== window.cutoffDay ||
-      freshMeta.followPrevCutoff !== window.followPrevCutoff
-    ) {
-      const nextNotes: PeriodNotesMeta = {
-        ...freshMeta,
-        cutoffDay: window.cutoffDay,
-        followPrevCutoff: window.followPrevCutoff,
-      }
-      period = await tx.payrollPeriod.update({
-        where: { id: period.id },
-        data: {
-          startDate: window.startDate,
-          endDate: window.endDate,
-          notes: JSON.stringify(nextNotes),
-        },
-      })
-    }
-
-    const [
-      employees,
-      schedules,
-      attendances,
-      leaves,
-      bkoAssignments,
-      shiftSwaps,
-      holidays,
-      salaryBase,
-      salaryRules,
-      earningAssignments,
-      deductionAssignments,
-      overtimeRules,
-      bonuses,
-      existingCalcs,
-    ] = await Promise.all([
-      tx.user.findMany({
-      where: { siteId: site.id, status: 'ACTIVE' },
+export async function loadExternalSyncInputs(
+  siteId: string,
+  window: Pick<PeriodWindow, 'startDate' | 'endDate'>,
+  db: Prisma.TransactionClient | typeof prisma = prisma,
+): Promise<ExternalSyncInputs> {
+  const [
+    employees,
+    schedules,
+    attendances,
+    leaves,
+    bkoAssignments,
+    shiftSwaps,
+    holidays,
+    salaryBase,
+    salaryRules,
+    overtimeRules,
+  ] = await Promise.all([
+    db.user.findMany({
+      where: { siteId, status: 'ACTIVE' },
       select: {
         id: true,
         employeeCode: true,
@@ -494,96 +492,185 @@ export async function syncSitePayrollCalculations(options: {
       },
       orderBy: { name: 'asc' },
     }),
-    tx.schedule.findMany({
+    db.schedule.findMany({
       where: {
-        employee: { siteId: site.id },
+        employee: { siteId },
         scheduleDate: { gte: window.startDate, lte: window.endDate },
       },
-      include: { shift: { select: { code: true, name: true, startTime: true, endTime: true } } },
+      select: {
+        employeeId: true,
+        scheduleDate: true,
+        shiftStart: true,
+        shiftEnd: true,
+        shift: { select: { code: true, name: true, startTime: true, endTime: true } },
+      },
     }),
-    tx.attendance.findMany({
+    db.attendance.findMany({
       where: {
-        user: { siteId: site.id },
+        user: { siteId },
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { userId: true, date: true, status: true, actualCheckIn: true, actualCheckOut: true },
     }),
-    tx.leave.findMany({
+    db.leave.findMany({
       where: {
-        user: { siteId: site.id },
+        user: { siteId },
         status: 'Approved',
         startDate: { lte: window.endDate },
         endDate: { gte: window.startDate },
       },
       select: { userId: true, startDate: true, endDate: true, leaveType: true },
     }),
-    tx.bkoAssignment.findMany({
+    db.bkoAssignment.findMany({
       where: {
         status: 'Aktif',
-        substitute: { siteId: site.id },
+        substitute: { siteId },
         leave: {
           status: 'Approved',
           startDate: { lte: window.endDate },
           endDate: { gte: window.startDate },
         },
       },
-      include: {
+      select: {
+        substituteId: true,
         leave: { select: { startDate: true, endDate: true, workingDaysCount: true } },
       },
     }),
-    tx.shiftSwap.findMany({
+    db.shiftSwap.findMany({
       where: {
-        siteId: site.id,
+        siteId,
         status: 'Approved',
         swapDate: { gte: window.startDate, lte: window.endDate },
       },
       select: { employeeFromId: true, employeeToId: true, swapDate: true },
     }),
-    tx.payrollNationalHoliday.findMany({
+    db.payrollNationalHoliday.findMany({
       where: {
         isActive: true,
         date: { gte: window.startDate, lte: window.endDate },
       },
       select: { date: true, name: true },
     }),
-    tx.salaryBase.findFirst({
+    db.salaryBase.findFirst({
       where: {
-        siteId: site.id,
+        siteId,
         effectiveDate: { lte: window.endDate },
       },
       orderBy: { effectiveDate: 'desc' },
+      select: { minimumWage: true },
     }),
-    tx.salaryRule.findMany({
+    db.salaryRule.findMany({
       where: {
-        siteId: site.id,
+        siteId,
         status: 'active',
         effectiveDate: { lte: window.endDate },
         OR: [{ endDate: null }, { endDate: { gte: window.startDate } }],
       },
+      select: {
+        positionId: true,
+        salaryBaseId: true,
+        minimumWage: true,
+        baseSalary: true,
+        positionAllowance: true,
+      },
       orderBy: { effectiveDate: 'desc' },
     }),
-    tx.payrollEarningAssignment.findMany({
-      where: { siteId: site.id },
-      include: { earningRule: true },
-    }),
-    tx.deductionRuleSiteAssignment.findMany({
-      where: { siteId: site.id },
-      include: { deductionRule: true },
-    }),
-    tx.overtimeRule.findMany({
+    db.overtimeRule.findMany({
       where: { status: 'active' },
+      select: { type: true, hour: true, multiplier: true },
       orderBy: [{ type: 'asc' }, { hour: 'asc' }],
     }),
-    tx.payrollBonus.findMany({
-      where: {
-        payrollPeriodId: period.id,
-        status: { in: ['approved', 'included_in_payroll'] },
-      },
-    }),
-    tx.payrollCalculation.findMany({
-      where: { payrollPeriodId: period.id },
-    }),
   ])
+
+  return {
+    employees,
+    schedules,
+    attendances,
+    leaves,
+    bkoAssignments,
+    shiftSwaps,
+    holidays,
+    salaryBase,
+    salaryRules,
+    overtimeRules,
+  }
+}
+
+export async function syncSitePayrollCalculations(options: {
+  siteId: string
+  monthKey?: string | null
+  actorId?: string | null
+  actorName?: string | null
+  forceOverwriteEdited?: boolean
+  recordAuditLog?: boolean
+  tx?: Prisma.TransactionClient
+  preloadedExternal?: ExternalSyncInputs
+  preloadedSite?: {
+    id: string
+    name: string
+    code: string
+    cutoffDay: string | null
+    timezone: string | null
+  }
+  preloadedWindow?: PeriodWindow
+  skipSiteLock?: boolean
+}) {
+  const computeAndPrepare = async (
+    readDb: Prisma.TransactionClient | typeof prisma,
+    site: {
+      id: string
+      name: string
+      code: string
+      cutoffDay: string | null
+      timezone: string | null
+    },
+    window: PeriodWindow,
+    periodId: string,
+  ) => {
+    const tzOffsetHours = getSiteTzOffsetHours(site.timezone)
+    const nowMs = Date.now()
+
+    const [
+      external,
+      earningAssignments,
+      deductionAssignments,
+      bonuses,
+      existingCalcs,
+    ] = await Promise.all([
+      options.preloadedExternal
+        ? Promise.resolve(options.preloadedExternal)
+        : loadExternalSyncInputs(site.id, window, readDb),
+      readDb.payrollEarningAssignment.findMany({
+        where: { siteId: site.id },
+        include: { earningRule: true },
+      }),
+      readDb.deductionRuleSiteAssignment.findMany({
+        where: { siteId: site.id },
+        include: { deductionRule: true },
+      }),
+      readDb.payrollBonus.findMany({
+        where: {
+          payrollPeriodId: periodId,
+          status: { in: ['approved', 'included_in_payroll'] },
+        },
+      }),
+      readDb.payrollCalculation.findMany({
+        where: { payrollPeriodId: periodId },
+      }),
+    ])
+
+    const {
+      employees,
+      schedules,
+      attendances,
+      leaves,
+      bkoAssignments,
+      shiftSwaps,
+      holidays,
+      salaryBase,
+      salaryRules,
+      overtimeRules,
+    } = external
 
   const holidayMap = new Map<string, string>()
   for (const h of holidays) {
@@ -980,21 +1067,15 @@ export async function syncSitePayrollCalculations(options: {
       calculatedAt: new Date(),
     }
 
-    pendingUpserts.push({ userId: emp.id, payload })
-    syncedCount += 1
-  }
+      pendingUpserts.push({ userId: emp.id, payload })
+      syncedCount += 1
+    }
 
     const activeUserIds = employees.map((e) => e.id)
-    await tx.payrollCalculation.deleteMany({
-      where: {
-        payrollPeriodId: period.id,
-        source: 'auto',
-        userId: { notIn: activeUserIds },
-      },
-    })
-
-    let txSyncedCount = 0
-    const txSkippedProtectedCount = skippedProtectedCount
+    const activeSet = new Set(activeUserIds)
+    const hasOrphanAuto = existingCalcs.some(
+      (c) => c.source === 'auto' && !activeSet.has(c.userId),
+    )
 
     const toCreate: Array<{
       userId: string
@@ -1031,10 +1112,9 @@ export async function syncSitePayrollCalculations(options: {
       if (!existing) {
         toCreate.push({
           userId: item.userId,
-          payrollPeriodId: period.id,
+          payrollPeriodId: periodId,
           ...item.payload,
         })
-        txSyncedCount += 1
         continue
       }
 
@@ -1058,29 +1138,156 @@ export async function syncSitePayrollCalculations(options: {
         Number(existing.netPay) === p.netPay &&
         existing.isNewHire === p.isNewHire &&
         existing.needsHrAction === p.needsHrAction &&
-        existing.hrActionNote === p.hrActionNote
+        existing.hrActionNote === p.hrActionNote &&
+        JSON.stringify(existing.earningsSnapshot ?? []) === JSON.stringify(p.earningsSnapshot) &&
+        JSON.stringify(existing.deductionsSnapshot ?? {}) === JSON.stringify(p.deductionsSnapshot) &&
+        JSON.stringify(existing.overtimeSnapshot ?? {}) === JSON.stringify(p.overtimeSnapshot)
 
       if (!unchanged) {
         toUpdate.push(item)
       }
-      txSyncedCount += 1
     }
 
-    if (toCreate.length > 0) {
-      await tx.payrollCalculation.createMany({ data: toCreate })
+    return {
+      activeUserIds,
+      hasOrphanAuto,
+      toCreate,
+      toUpdate,
+      syncedCount,
+      skippedProtectedCount,
+    }
+  }
+
+  const persistPrepared = async (
+    tx: Prisma.TransactionClient,
+    site: { id: string; code: string },
+    window: PeriodWindow,
+    initialPeriod: Awaited<ReturnType<typeof ensureSitePeriod>>,
+    freshPeriod: {
+      lockedAt: Date | null
+      startDate: Date
+      endDate: Date
+      notes: string | null
+    },
+    prepared: Awaited<ReturnType<typeof computeAndPrepare>>,
+  ) => {
+    let period = initialPeriod
+    const freshMeta = parsePeriodNotesMeta(freshPeriod.notes)
+    const needsWindowSync =
+      toIsoDate(freshPeriod.startDate) !== window.startIso ||
+      toIsoDate(freshPeriod.endDate) !== window.endIso ||
+      freshMeta.cutoffDay !== window.cutoffDay ||
+      freshMeta.followPrevCutoff !== window.followPrevCutoff
+
+    if (prepared.hasOrphanAuto) {
+      await tx.payrollCalculation.deleteMany({
+        where: {
+          payrollPeriodId: period.id,
+          source: 'auto',
+          userId: { notIn: prepared.activeUserIds },
+        },
+      })
     }
 
-    const UPDATE_BATCH = 20
-    for (let i = 0; i < toUpdate.length; i += UPDATE_BATCH) {
-      const chunk = toUpdate.slice(i, i + UPDATE_BATCH)
-      await Promise.all(
-        chunk.map((item) =>
-          tx.payrollCalculation.update({
-            where: { userId_payrollPeriodId: { userId: item.userId, payrollPeriodId: period.id } },
-            data: item.payload,
-          }),
-        ),
-      )
+    if (prepared.toCreate.length > 0) {
+      await tx.payrollCalculation.createMany({
+        data: prepared.toCreate,
+        skipDuplicates: true,
+      })
+    }
+
+    const BULK_UPDATE_CHUNK = 200
+    const now = new Date()
+    for (let i = 0; i < prepared.toUpdate.length; i += BULK_UPDATE_CHUNK) {
+      const chunk = prepared.toUpdate.slice(i, i + BULK_UPDATE_CHUNK)
+      const valueRows = chunk.map((item) => {
+        const p = item.payload
+        return Prisma.sql`(
+          ${item.userId}::text,
+          ${p.effectiveDays}::integer,
+          ${p.presentDays}::integer,
+          ${p.alphaDays}::integer,
+          ${p.alphaDeduction}::numeric,
+          ${p.baseSalary}::numeric,
+          ${p.positionAllowance}::numeric,
+          ${p.earningsAmount}::numeric,
+          ${p.overtimeEarnings}::numeric,
+          ${p.bonusAmount}::numeric,
+          ${p.fixedOtHours}::numeric,
+          ${p.holidayOtHours}::numeric,
+          ${p.bkoOtHours}::numeric,
+          ${p.totalDeductions}::numeric,
+          ${p.grossSalary}::numeric,
+          ${p.netPay}::numeric,
+          ${JSON.stringify(p.earningsSnapshot)}::jsonb,
+          ${JSON.stringify(p.deductionsSnapshot)}::jsonb,
+          ${JSON.stringify(p.overtimeSnapshot)}::jsonb,
+          ${p.source}::text,
+          ${p.isNewHire}::boolean,
+          ${p.needsHrAction}::boolean,
+          ${p.hrActionNote ?? null}::text,
+          ${p.calculatedAt}::timestamp,
+          ${now}::timestamp
+        )`
+      })
+
+      await tx.$executeRaw`
+        UPDATE "payroll_calculations" AS pc
+        SET
+          "effectiveDays" = v.effective_days,
+          "presentDays" = v.present_days,
+          "alphaDays" = v.alpha_days,
+          "alphaDeduction" = v.alpha_deduction,
+          "baseSalary" = v.base_salary,
+          "positionAllowance" = v.position_allowance,
+          "earningsAmount" = v.earnings_amount,
+          "overtimeEarnings" = v.overtime_earnings,
+          "bonusAmount" = v.bonus_amount,
+          "fixedOtHours" = v.fixed_ot_hours,
+          "holidayOtHours" = v.holiday_ot_hours,
+          "bkoOtHours" = v.bko_ot_hours,
+          "totalDeductions" = v.total_deductions,
+          "grossSalary" = v.gross_salary,
+          "netPay" = v.net_pay,
+          "earningsSnapshot" = v.earnings_snapshot,
+          "deductionsSnapshot" = v.deductions_snapshot,
+          "overtimeSnapshot" = v.overtime_snapshot,
+          "source" = v.source,
+          "isNewHire" = v.is_new_hire,
+          "needsHrAction" = v.needs_hr_action,
+          "hrActionNote" = v.hr_action_note,
+          "calculatedAt" = v.calculated_at,
+          "updatedAt" = v.updated_at
+        FROM (VALUES ${Prisma.join(valueRows)}) AS v(
+          user_id,
+          effective_days,
+          present_days,
+          alpha_days,
+          alpha_deduction,
+          base_salary,
+          position_allowance,
+          earnings_amount,
+          overtime_earnings,
+          bonus_amount,
+          fixed_ot_hours,
+          holiday_ot_hours,
+          bko_ot_hours,
+          total_deductions,
+          gross_salary,
+          net_pay,
+          earnings_snapshot,
+          deductions_snapshot,
+          overtime_snapshot,
+          source,
+          is_new_hire,
+          needs_hr_action,
+          hr_action_note,
+          calculated_at,
+          updated_at
+        )
+        WHERE pc."payrollPeriodId" = ${period.id}
+          AND pc."userId" = v.user_id
+      `
     }
 
     if (options.recordAuditLog !== false) {
@@ -1091,35 +1298,107 @@ export async function syncSitePayrollCalculations(options: {
           actorId: options.actorId ?? null,
           actorName: options.actorName ?? 'System',
           action: 'SYNC_AUTO',
-          summary: `Sync App ${site.code} (${window.monthLabel}): ${txSyncedCount} karyawan dihitung ulang${txSkippedProtectedCount > 0 ? `, ${txSkippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
-          details: { syncedCount: txSyncedCount, skippedProtectedCount: txSkippedProtectedCount, monthKey: window.monthKey },
+          summary: `Sync App ${site.code} (${window.monthLabel}): ${prepared.syncedCount} karyawan dihitung ulang${prepared.skippedProtectedCount > 0 ? `, ${prepared.skippedProtectedCount} baris Edited/Excel dipertahankan` : ''}.`,
+          details: {
+            syncedCount: prepared.syncedCount,
+            skippedProtectedCount: prepared.skippedProtectedCount,
+            monthKey: window.monthKey,
+          },
         },
       })
     }
 
     const syncedMeta: PeriodNotesMeta = {
-      ...parsePeriodNotesMeta(period.notes ?? freshPeriod.notes),
+      ...freshMeta,
       cutoffDay: window.cutoffDay,
       followPrevCutoff: window.followPrevCutoff,
       lastSyncedAt: new Date().toISOString(),
     }
     period = await tx.payrollPeriod.update({
       where: { id: period.id },
-      data: { notes: JSON.stringify(syncedMeta) },
+      data: {
+        ...(needsWindowSync ? { startDate: window.startDate, endDate: window.endDate } : {}),
+        notes: JSON.stringify(syncedMeta),
+      },
     })
 
     return {
       period,
       window,
-      syncedCount: txSyncedCount,
-      skippedProtectedCount: txSkippedProtectedCount,
+      syncedCount: prepared.syncedCount,
+      skippedProtectedCount: prepared.skippedProtectedCount,
     }
   }
 
   if (options.tx) {
-    return runInTx(options.tx)
+    const tx = options.tx
+    if (!options.skipSiteLock) {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${options.siteId} FOR UPDATE`
+    }
+    const site =
+      options.preloadedSite ??
+      (await tx.site.findUnique({
+        where: { id: options.siteId },
+        select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
+      }))
+    if (!site) throw new Error('Site not found')
+
+    const window =
+      options.preloadedWindow ??
+      (await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+        monthKey: options.monthKey,
+        db: tx,
+      }))
+    const period = await ensureSitePeriod(site.id, window, tx)
+
+    await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
+    const freshPeriod = await tx.payrollPeriod.findUnique({
+      where: { id: period.id },
+      select: { lockedAt: true, startDate: true, endDate: true, notes: true },
+    })
+    if (!freshPeriod || freshPeriod.lockedAt) {
+      throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
+    }
+
+    const prepared = await computeAndPrepare(tx, site, window, period.id)
+    return persistPrepared(tx, site, window, period, freshPeriod, prepared)
   }
-  return prisma.$transaction(runInTx, { timeout: 30000 })
+
+  const site =
+    options.preloadedSite ??
+    (await prisma.site.findUnique({
+      where: { id: options.siteId },
+      select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
+    }))
+  if (!site) throw new Error('Site not found')
+
+  const window =
+    options.preloadedWindow ??
+    (await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+      monthKey: options.monthKey,
+    }))
+  const period = await ensureSitePeriod(site.id, window)
+  if (period.lockedAt) {
+    throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
+  }
+
+  const prepared = await computeAndPrepare(prisma, site, window, period.id)
+
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT id FROM sites WHERE id = ${options.siteId} FOR UPDATE`
+      await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
+      const freshPeriod = await tx.payrollPeriod.findUnique({
+        where: { id: period.id },
+        select: { lockedAt: true, startDate: true, endDate: true, notes: true },
+      })
+      if (!freshPeriod || freshPeriod.lockedAt) {
+        throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
+      }
+      return persistPrepared(tx, site, window, period, freshPeriod, prepared)
+    },
+    { timeout: 30000 },
+  )
 }
 
 export function getLastSyncedTimestamp(

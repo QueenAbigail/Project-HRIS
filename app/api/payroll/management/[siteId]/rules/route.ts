@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   isValidMonthKey,
+  loadExternalSyncInputs,
   resolveSitePeriodWindow,
   syncSitePayrollCalculations,
 } from '@/lib/payroll-engine'
@@ -34,50 +35,54 @@ export async function POST(
   }
 
   try {
-    const site = await prisma.site.findUnique({
-      where: { id: siteId },
-      select: { id: true, code: true, cutoffDay: true },
-    })
+    const { kind, ruleId, enabled, positionId } = parsed.data
+
+    const [site, rule] = await Promise.all([
+      prisma.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
+      }),
+      kind === 'earning'
+        ? prisma.payrollEarning.findUnique({
+            where: { id: ruleId },
+            select: { id: true, name: true },
+          })
+        : prisma.deductionRule.findUnique({
+            where: { id: ruleId },
+            select: { id: true, name: true },
+          }),
+    ])
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
+    if (!rule) {
+      return NextResponse.json(
+        { error: kind === 'earning' ? 'Earning rule not found' : 'Deduction rule not found' },
+        { status: 404 },
+      )
+    }
 
     const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
       monthKey: parsed.data.monthKey,
     })
-    const { kind, ruleId, enabled, positionId } = parsed.data
+
+    // Preload external read-only datasets in parallel outside the interactive transaction
+    const preloadedExternal = await loadExternalSyncInputs(site.id, window, prisma)
 
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
 
-      const lockedPeriod = await tx.payrollPeriod.findFirst({
-        where: { siteId, month: window.monthDate, lockedAt: { not: null } },
-        select: { id: true },
+      const period = await tx.payrollPeriod.findUnique({
+        where: { siteId_month: { siteId, month: window.monthDate } },
+        select: { id: true, lockedAt: true },
       })
-      if (lockedPeriod) {
+      if (period?.lockedAt) {
         throw new Error('LOCKED')
       }
 
-      const period = await tx.payrollPeriod.findUnique({
-        where: { siteId_month: { siteId, month: window.monthDate } },
-        select: { id: true },
-      })
-      if (period) {
-        const claimed = await tx.payrollPeriod.updateMany({
-          where: { id: period.id, lockedAt: null },
-          data: { updatedAt: new Date() },
-        })
-        if (claimed.count === 0) throw new Error('LOCKED')
-      }
-
       if (kind === 'earning') {
-        const rule = await tx.payrollEarning.findUnique({
-          where: { id: ruleId },
-          select: { id: true, name: true },
-        })
-        if (!rule) throw new Error('EARNING_NOT_FOUND')
-
         if (enabled) {
           const existing = await tx.payrollEarningAssignment.findFirst({
             where: { siteId, earningRuleId: ruleId },
+            select: { id: true },
           })
           if (existing) {
             await tx.payrollEarningAssignment.update({
@@ -110,12 +115,6 @@ export async function POST(
           },
         })
       } else {
-        const rule = await tx.deductionRule.findUnique({
-          where: { id: ruleId },
-          select: { id: true, name: true },
-        })
-        if (!rule) throw new Error('DEDUCTION_NOT_FOUND')
-
         if (enabled) {
           await tx.deductionRuleSiteAssignment.upsert({
             where: { deductionRuleId_siteId: { deductionRuleId: ruleId, siteId } },
@@ -146,6 +145,10 @@ export async function POST(
         actorId: user.id,
         actorName: user.name,
         tx,
+        preloadedExternal,
+        preloadedSite: site,
+        preloadedWindow: window,
+        skipSiteLock: true,
       })
     }, { timeout: 30000 })
 

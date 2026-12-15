@@ -3,6 +3,7 @@
 import { use, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import useSWR from 'swr'
+import { toast } from 'sonner'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
@@ -526,21 +527,28 @@ export default function SitePayrollDetailsPage({
   }) => {
     if (!data) return
     setBanner(null)
-    const res = await fetch(`/api/payroll/management/${siteId}/rules`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...params, monthKey: data.period.monthKey }),
-    })
-    const json = await res.json()
-    if (!res.ok) {
-      setBanner({ type: 'error', text: json.error ?? 'Gagal update site rule' })
-      return
+    try {
+      const res = await fetch(`/api/payroll/management/${siteId}/rules`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...params, monthKey: data.period.monthKey }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        const msg = json.error ?? 'Gagal update site rule'
+        toast.error(msg)
+        setBanner({ type: 'error', text: msg })
+        return
+      }
+      const msg = 'Site rule diperbarui dan payroll karyawan otomatis dihitung ulang.'
+      toast.success(msg)
+      setBanner({ type: 'success', text: msg })
+      await mutate()
+    } catch {
+      const msg = 'Koneksi terputus saat menyimpan site rule. Silakan coba lagi.'
+      toast.error(msg)
+      setBanner({ type: 'error', text: msg })
     }
-    setBanner({
-      type: 'success',
-      text: 'Site rule diperbarui dan perhitungan karyawan otomatis dihitung ulang.',
-    })
-    await mutate()
   }
 
   const handleCreateAdjustment = async () => {

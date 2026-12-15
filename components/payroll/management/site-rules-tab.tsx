@@ -1,6 +1,7 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { Loader2 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
 import {
@@ -35,7 +36,8 @@ export function SiteRulesTab({
   isLocked,
   onToggleSiteRule,
 }: SiteRulesTabProps) {
-  const [busyKey, setBusyKey] = useState<string | null>(null)
+  const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({})
+  const queueRef = useRef<Promise<void>>(Promise.resolve())
 
   const earningAssignMap = new Map(
     data.siteRules.earningAssignments.map((a) => [a.earningRuleId, a]),
@@ -44,19 +46,29 @@ export function SiteRulesTab({
     data.siteRules.deductionAssignments.map((a) => a.deductionRuleId),
   )
 
-  const handleToggle = async (params: {
+  const handleToggle = (params: {
     kind: 'earning' | 'deduction'
     ruleId: string
     enabled: boolean
     positionId?: string | null
   }) => {
     const key = `${params.kind}-${params.ruleId}`
-    setBusyKey(key)
-    try {
-      await onToggleSiteRule(params)
-    } finally {
-      setBusyKey(null)
-    }
+    setBusyKeys((prev) => ({ ...prev, [key]: true }))
+
+    // Queue rule toggles sequentially so concurrent clicks never contend on the site DB row lock
+    const run = queueRef.current.then(async () => {
+      try {
+        await onToggleSiteRule(params)
+      } finally {
+        setBusyKeys((prev) => {
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
+      }
+    })
+    queueRef.current = run.catch(() => {})
+    return run
   }
 
   return (
@@ -75,7 +87,7 @@ export function SiteRulesTab({
               {data.siteRules.masterEarnings.map((rule) => {
                 const assigned = earningAssignMap.get(rule.id)
                 const isEnabled = Boolean(assigned)
-                const isBusy = busyKey === `earning-${rule.id}`
+                const isBusy = Boolean(busyKeys[`earning-${rule.id}`])
 
                 return (
                   <div
@@ -95,6 +107,12 @@ export function SiteRulesTab({
                     </div>
 
                     <div className="flex items-center gap-2">
+                      {isBusy && (
+                        <Loader2
+                          className="h-4 w-4 animate-spin text-muted-foreground"
+                          aria-label={`Menyimpan ${rule.name}`}
+                        />
+                      )}
                       {isEnabled && (
                         <Select
                           value={assigned?.positionId ?? 'ALL'}
@@ -156,7 +174,7 @@ export function SiteRulesTab({
             <div className="divide-y border-t">
               {data.siteRules.masterDeductions.map((rule) => {
                 const isEnabled = deductionAssignSet.has(rule.id)
-                const isBusy = busyKey === `deduction-${rule.id}`
+                const isBusy = Boolean(busyKeys[`deduction-${rule.id}`])
 
                 return (
                   <div
@@ -171,18 +189,26 @@ export function SiteRulesTab({
                           : `- ${formatCurrency(rule.value)} / bulan`}
                       </div>
                     </div>
-                    <Switch
-                      checked={isEnabled}
-                      disabled={isLocked || isBusy}
-                      aria-label={`Apply ${rule.name} ke site`}
-                      onCheckedChange={(checked) =>
-                        handleToggle({
-                          kind: 'deduction',
-                          ruleId: rule.id,
-                          enabled: checked,
-                        })
-                      }
-                    />
+                    <div className="flex items-center gap-2">
+                      {isBusy && (
+                        <Loader2
+                          className="h-4 w-4 animate-spin text-muted-foreground"
+                          aria-label={`Menyimpan ${rule.name}`}
+                        />
+                      )}
+                      <Switch
+                        checked={isEnabled}
+                        disabled={isLocked || isBusy}
+                        aria-label={`Apply ${rule.name} ke site`}
+                        onCheckedChange={(checked) =>
+                          handleToggle({
+                            kind: 'deduction',
+                            ruleId: rule.id,
+                            enabled: checked,
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 )
               })}
