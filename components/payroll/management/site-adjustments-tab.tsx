@@ -31,7 +31,7 @@ export function SiteAdjustmentsTab({
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle className="text-base">Individual Adjustments (Bonus, Lembur, Potongan)</CardTitle>
+        <CardTitle className="text-base">Individual Adjustments</CardTitle>
         <Button size="sm" disabled={isLocked} onClick={onOpenAddAdjustment}>
           <Plus className="mr-1.5 h-4 w-4" />
           Add Adjustment
@@ -63,18 +63,12 @@ export function SiteAdjustmentsTab({
                       <Badge
                         variant="outline"
                         className={
-                          adj.category === 'overtime'
-                            ? 'border-blue-200 bg-blue-50 text-blue-700'
-                            : adj.category === 'bonus'
-                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                              : 'border-red-200 bg-red-50 text-red-700'
+                          adj.category === 'deduction'
+                            ? 'border-red-200 bg-red-50 text-red-700'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700'
                         }
                       >
-                        {adj.category === 'overtime'
-                          ? 'Overtime'
-                          : adj.category === 'bonus'
-                            ? 'Bonus'
-                            : 'Deduction'}
+                        {adj.category === 'deduction' ? 'Deduction' : 'Earning'}
                       </Badge>
                     </TableCell>
                     <TableCell className="text-sm">{adj.reason}</TableCell>

@@ -33,7 +33,6 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import {
   DropdownMenu,
@@ -66,6 +65,10 @@ import {
 import { SiteRulesTab } from '@/components/payroll/management/site-rules-tab'
 import { SiteAdjustmentsTab } from '@/components/payroll/management/site-adjustments-tab'
 import { SiteValidationTab } from '@/components/payroll/management/site-validation-tab'
+import {
+  AddAdjustmentDialog,
+  type AdjustmentFormState,
+} from '@/components/payroll/management/add-adjustment-dialog'
 import type {
   CutoffDayValue,
   SiteDetailResponse,
@@ -227,9 +230,9 @@ export default function SitePayrollDetailsPage({
 
   // Add Adjustment modal
   const [adjDialogOpen, setAdjDialogOpen] = useState(false)
-  const [adjForm, setAdjForm] = useState({
+  const [adjForm, setAdjForm] = useState<AdjustmentFormState>({
     userId: '',
-    category: 'bonus' as 'bonus' | 'overtime' | 'deduction',
+    category: 'bonus',
     amount: '',
     reason: '',
   })
@@ -978,7 +981,7 @@ export default function SitePayrollDetailsPage({
             isLocked={isLocked}
             onOpenAddAdjustment={() => {
               setAdjForm({
-                userId: data.employees[0]?.userId ?? '',
+                userId: '',
                 category: 'bonus',
                 amount: '',
                 reason: '',
@@ -1726,86 +1729,15 @@ export default function SitePayrollDetailsPage({
       </Dialog>
 
       {/* Dialog 5: Add Individual Adjustment */}
-      <Dialog open={adjDialogOpen} onOpenChange={setAdjDialogOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>Add Individual Adjustment</DialogTitle>
-            <DialogDescription>
-              Tambahkan bonus, lembur tambahan, atau potongan khusus untuk satu karyawan di {data.period.monthLabel}.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-4 py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label>Karyawan</Label>
-              <Select
-                value={adjForm.userId}
-                onValueChange={(v) => setAdjForm((f) => ({ ...f, userId: v }))}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="Pilih karyawan..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {data.employees.map((e) => (
-                    <SelectItem key={e.userId} value={e.userId}>
-                      {e.name} ({e.position})
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>Kategori</Label>
-              <Select
-                value={adjForm.category}
-                onValueChange={(v) =>
-                  setAdjForm((f) => ({ ...f, category: v as 'bonus' | 'overtime' | 'deduction' }))
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="bonus">Bonus / Insentif (+)</SelectItem>
-                  <SelectItem value="overtime">Overtime Adjustment (+)</SelectItem>
-                  <SelectItem value="deduction">Potongan Khusus / Kasbon (-)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="adj-amount">Nominal (Rp)</Label>
-              <Input
-                id="adj-amount"
-                type="number"
-                min={1}
-                placeholder="250000"
-                value={adjForm.amount}
-                onChange={(e) => setAdjForm((f) => ({ ...f, amount: e.target.value }))}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="adj-reason">Keterangan / Alasan</Label>
-              <Textarea
-                id="adj-reason"
-                rows={2}
-                placeholder="Contoh: Insentif target pengamanan event"
-                value={adjForm.reason}
-                onChange={(e) => setAdjForm((f) => ({ ...f, reason: e.target.value }))}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setAdjDialogOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={savingAdj || !adjForm.userId || !adjForm.amount || !adjForm.reason.trim()}
-              onClick={handleCreateAdjustment}
-            >
-              {savingAdj ? 'Menyimpan...' : 'Save Adjustment'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <AddAdjustmentDialog
+        open={adjDialogOpen}
+        onOpenChange={setAdjDialogOpen}
+        employees={data.employees}
+        form={adjForm}
+        onFormChange={setAdjForm}
+        saving={savingAdj}
+        onSubmit={handleCreateAdjustment}
+      />
 
       {/* Dialog 6: Finalize & Lock Confirmation */}
       <Dialog open={lockDialogOpen} onOpenChange={setLockDialogOpen}>
