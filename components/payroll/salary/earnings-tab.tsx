@@ -43,13 +43,20 @@ function toPayload(values: MasterEarningFormValues) {
 }
 
 export function EarningsTab({
+  initialData,
   externalCreateOpen = false,
   onExternalCreateOpenChange,
 }: {
+  initialData?: MasterEarningsResponse
   externalCreateOpen?: boolean
   onExternalCreateOpenChange?: (open: boolean) => void
 }) {
-  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher)
+  const { data, error, isLoading, mutate } = useSWR(ENDPOINT, fetcher, {
+    fallbackData: initialData,
+    revalidateOnFocus: false,
+    dedupingInterval: 30_000,
+    revalidateOnMount: !initialData,
+  })
   const [dialogOpen, setDialogOpen] = useState(false)
   const [defaultCalculationType, setDefaultCalculationType] =
     useState<EarningCalculationType>('fixed_monthly')

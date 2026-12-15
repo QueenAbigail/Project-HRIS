@@ -5,10 +5,10 @@ import { canManagePayroll } from '@/lib/authorization'
 import {
   firstOfMonth,
   salaryBaseInputSchema,
-  summarizeSiteWage,
   todayInJakarta,
   toDbDate,
 } from '@/lib/salary-base'
+import { getSalaryBaseData } from '@/lib/payroll-preload'
 
 async function access() {
   const user = await getCurrentUser()
@@ -19,12 +19,7 @@ async function access() {
 export async function GET() {
   const denied = await access(); if (denied) return denied
   try {
-    const today = todayInJakarta()
-    const sites = await prisma.site.findMany({
-      orderBy: { name: 'asc' },
-      select: { id: true, name: true, code: true, salaryBases: true },
-    })
-    return NextResponse.json({ today, sites: sites.map((site) => summarizeSiteWage(site, today)) })
+    return NextResponse.json(await getSalaryBaseData())
   } catch (error) {
     console.error('[v0] Failed to fetch salary base:', error)
     return NextResponse.json({ error: 'Failed to fetch minimum wages' }, { status: 500 })

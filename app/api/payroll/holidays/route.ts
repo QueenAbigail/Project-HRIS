@@ -8,6 +8,7 @@ import {
   serializeHoliday,
   toHolidayCreateData,
 } from '@/lib/national-holidays'
+import { getNationalHolidaysData } from '@/lib/payroll-preload'
 
 async function access() {
   const user = await getCurrentUser()
@@ -32,11 +33,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const holidays = await prisma.payrollNationalHoliday.findMany({
-      where: yearFilter !== undefined ? { year: yearFilter } : undefined,
-      orderBy: [{ date: 'asc' }],
-    })
-    return NextResponse.json({ holidays: holidays.map(serializeHoliday) })
+    return NextResponse.json(await getNationalHolidaysData(yearFilter))
   } catch (error) {
     console.error('[v0] Failed to fetch national holidays:', error)
     return NextResponse.json({ error: 'Failed to fetch national holidays' }, { status: 500 })

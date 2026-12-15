@@ -7,8 +7,8 @@ import { firstOfMonth, todayInJakarta, toDbDate } from '@/lib/salary-base'
 import {
   payrollEarningInputSchema,
   serializeMasterEarning,
-  summarizeMasterEarnings,
 } from '@/lib/payroll-earnings'
+import { getPayrollEarningsData } from '@/lib/payroll-preload'
 
 async function access() {
   const user = await getCurrentUser()
@@ -21,14 +21,7 @@ export async function GET() {
   if (denied) return denied
 
   try {
-    const today = todayInJakarta()
-    const rows = await prisma.payrollEarning.findMany({
-      orderBy: [{ name: 'asc' }, { effectiveFrom: 'asc' }],
-    })
-
-    return NextResponse.json({
-      rules: summarizeMasterEarnings(rows, today),
-    })
+    return NextResponse.json(await getPayrollEarningsData())
   } catch (error) {
     console.error('[v0] Failed to fetch payroll earning rules:', error)
     return NextResponse.json({ error: 'Failed to fetch payroll earning rules' }, { status: 500 })
