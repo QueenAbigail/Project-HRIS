@@ -1638,6 +1638,17 @@ export async function checkSitePayrollStaleness(params: {
   return false
 }
 
+function formatShortIdDate(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  if (!y || !m || !d) return iso
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(y, m - 1, d)))
+}
+
 export async function buildSiteValidationIssues(
   siteId: string,
   window: PeriodWindow,
@@ -1713,8 +1724,8 @@ export async function buildSiteValidationIssues(
       id: 'CUTOFF_TRANSITION',
       code: 'CUTOFF_TRANSITION',
       severity: 'warning',
-      title: `Perubahan Cut-Off (${formatCutoffLabel(t.fromCutoffDay)} ke ${formatCutoffLabel(t.toCutoffDay)})`,
-      description: `Cut-off diubah dari ${formatCutoffLabel(t.fromCutoffDay)} ke ${formatCutoffLabel(t.toCutoffDay)}, sehingga periode menyambung otomatis menjadi ${window.cutoffRangeLabel} (${t.totalDays} hari) tanpa hari terlewat atau ganda. Periksa ulang jadwal, absensi, dan gaji karyawan sebelum Finalize.`,
+      title: `Perubahan tanggal cut-off (${formatCutoffLabel(t.fromCutoffDay)} ke ${formatCutoffLabel(t.toCutoffDay)})`,
+      description: `Periode disambung otomatis menjadi ${window.cutoffRangeLabel} (${t.totalDays} hari) agar tidak ada hari terlewat atau ganda. Cek ulang jadwal dan gaji sebelum Finalize.`,
       affectedCount: t.totalDays,
       affectedEmployees: [],
       acknowledged: Boolean(ack),
@@ -1748,15 +1759,17 @@ export async function buildSiteValidationIssues(
     const firstMissing = missingDates[0]
     const lastMissing = missingDates[missingDates.length - 1]
     const ack = ackMap['SITE_SCHEDULE_GAP']
+    const attendanceClause =
+      attOnMissingDates > 0 ? `, namun tercatat ${attOnMissingDates} absensi masuk` : ''
     issues.push({
       id: 'SITE_SCHEDULE_GAP',
       code: 'SITE_SCHEDULE_GAP',
       severity: 'warning',
-      title: `Jadwal Site Belum Lengkap (${missingDates.length} hari kosong)`,
+      title: `${missingDates.length} hari belum punya jadwal kerja`,
       description:
         missingDates.length === 1
-          ? `Tanggal ${firstMissing} belum memiliki schedule (${attOnMissingDates} absensi tercatat).`
-          : `Rentang ${firstMissing} s/d ${lastMissing} (${missingDates.length} hari) belum memiliki data schedule (${attOnMissingDates} absensi tercatat di hari kosong).`,
+          ? `Tanggal ${formatShortIdDate(firstMissing)} belum ada jadwal${attendanceClause}. Pastikan data kehadiran sudah sesuai sebelum Finalize.`
+          : `Periode ${formatShortIdDate(firstMissing)} – ${formatShortIdDate(lastMissing)} belum ada jadwal${attendanceClause}. Pastikan data kehadiran sudah sesuai sebelum Finalize.`,
       affectedCount: missingDates.length,
       affectedEmployees: [],
       acknowledged: Boolean(ack),
@@ -1780,9 +1793,9 @@ export async function buildSiteValidationIssues(
       id: 'MISSING_EMPLOYEE_SCHEDULE',
       code: 'MISSING_EMPLOYEE_SCHEDULE',
       severity: 'warning',
-      title: `${noSchedEmployees.length} Karyawan Belum Punya Schedule`,
+      title: `${noSchedEmployees.length} karyawan belum punya jadwal kerja`,
       description:
-        'Tidak dipotong Alpha otomatis (safety net). Lengkapi schedule lalu Sync App, atau edit manual sebelum Finalize.',
+        'Karyawan ini tidak dikenakan potongan Alpha otomatis. Lengkapi jadwal kerja atau sesuaikan nominalnya di Employee Payroll sebelum Finalize.',
       affectedCount: noSchedEmployees.length,
       affectedEmployees: noSchedEmployees.map((e) => ({
         userId: e.id,
@@ -1812,14 +1825,14 @@ export async function buildSiteValidationIssues(
       id: 'MISSING_SALARY_RULE',
       code: 'MISSING_SALARY_RULE',
       severity: 'action_required',
-      title: `${noSalaryEmployees.length} Karyawan Belum Ada Base / Position Salary`,
+      title: `${noSalaryEmployees.length} karyawan belum punya gaji pokok`,
       description:
-        'Aturan gaji pokok di Manage Salary belum diisi untuk jabatan/site ini. Isi di Manage Salary lalu Sync App, atau Edit manual per karyawan.',
+        'Aturan gaji pokok untuk jabatan/site ini belum diatur. Lengkapi di Manage Salary atau edit manual di Employee Payroll.',
       affectedCount: noSalaryEmployees.length,
       affectedEmployees: noSalaryEmployees.map((e) => ({
         userId: e.id,
         name: e.name,
-        detail: 'Base Salary Rp 0',
+        detail: 'Gaji pokok Rp 0',
       })),
       acknowledged: Boolean(ack),
       acknowledgedBy: ack?.acknowledgedBy,
@@ -1838,14 +1851,14 @@ export async function buildSiteValidationIssues(
       id: 'NEW_HIRE_PRORATE',
       code: 'NEW_HIRE_PRORATE',
       severity: 'action_required',
-      title: `${newHires.length} Karyawan Baru (New Hire Prorate)`,
+      title: `${newHires.length} karyawan baru (hitung prorate)`,
       description:
-        'Tanggal bergabung berada di dalam periode cut-off. Pastikan nominal prorate sudah sesuai sebelum Finalize & Lock.',
+        'Tanggal bergabung masuk dalam periode cut-off ini. Pastikan nominal gaji prorate sudah sesuai sebelum Finalize.',
       affectedCount: newHires.length,
       affectedEmployees: newHires.map((e) => ({
         userId: e.id,
         name: e.name,
-        detail: e.joinDate ? `Join ${toIsoDate(e.joinDate)}` : undefined,
+        detail: e.joinDate ? `Masuk ${formatShortIdDate(toIsoDate(e.joinDate))}` : undefined,
       })),
       acknowledged: Boolean(ack),
       acknowledgedBy: ack?.acknowledgedBy,
