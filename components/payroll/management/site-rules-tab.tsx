@@ -4,14 +4,8 @@ import { useRef, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Switch } from '@/components/ui/switch'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { formatCurrency } from '@/lib/utils'
+import { PositionMultiSelect } from './position-multi-select'
 import type { SiteDetailResponse } from './site-detail-api-types'
 
 interface SiteRulesTabProps {
@@ -21,7 +15,7 @@ interface SiteRulesTabProps {
     kind: 'earning' | 'deduction'
     ruleId: string
     enabled: boolean
-    positionId?: string | null
+    positionIds?: string[] | null
   }) => Promise<void>
 }
 
@@ -29,6 +23,24 @@ const earningTypeLabel: Record<string, string> = {
   fixed_monthly: 'Fixed / Bulan',
   per_attendance_day: 'Per Hari Hadir',
   per_shift: 'Per Shift',
+}
+
+function resolveAssignedPositions(
+  rows: Array<{ positionId: string | null }>,
+): { isEnabled: boolean; positionIds: string[] | null } {
+  if (rows.length === 0) {
+    return { isEnabled: false, positionIds: null }
+  }
+  if (rows.some((r) => r.positionId === null)) {
+    return { isEnabled: true, positionIds: null }
+  }
+  const ids = Array.from(
+    new Set(rows.map((r) => r.positionId).filter((id): id is string => Boolean(id))),
+  )
+  return {
+    isEnabled: ids.length > 0,
+    positionIds: ids.length > 0 ? ids : null,
+  }
 }
 
 export function SiteRulesTab({
@@ -39,18 +51,25 @@ export function SiteRulesTab({
   const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({})
   const queueRef = useRef<Promise<void>>(Promise.resolve())
 
-  const earningAssignMap = new Map(
-    data.siteRules.earningAssignments.map((a) => [a.earningRuleId, a]),
-  )
-  const deductionAssignSet = new Set(
-    data.siteRules.deductionAssignments.map((a) => a.deductionRuleId),
-  )
+  const earningByRule = new Map<string, Array<{ positionId: string | null }>>()
+  for (const a of data.siteRules.earningAssignments) {
+    const list = earningByRule.get(a.earningRuleId) ?? []
+    list.push({ positionId: a.positionId })
+    earningByRule.set(a.earningRuleId, list)
+  }
+
+  const deductionByRule = new Map<string, Array<{ positionId: string | null }>>()
+  for (const a of data.siteRules.deductionAssignments) {
+    const list = deductionByRule.get(a.deductionRuleId) ?? []
+    list.push({ positionId: a.positionId })
+    deductionByRule.set(a.deductionRuleId, list)
+  }
 
   const handleToggle = (params: {
     kind: 'earning' | 'deduction'
     ruleId: string
     enabled: boolean
-    positionId?: string | null
+    positionIds?: string[] | null
   }) => {
     const key = `${params.kind}-${params.ruleId}`
     setBusyKeys((prev) => ({ ...prev, [key]: true }))
@@ -85,17 +104,18 @@ export function SiteRulesTab({
           ) : (
             <div className="divide-y border-t">
               {data.siteRules.masterEarnings.map((rule) => {
-                const assigned = earningAssignMap.get(rule.id)
-                const isEnabled = Boolean(assigned)
+                const { isEnabled, positionIds } = resolveAssignedPositions(
+                  earningByRule.get(rule.id) ?? [],
+                )
                 const isBusy = Boolean(busyKeys[`earning-${rule.id}`])
 
                 return (
                   <div
                     key={rule.id}
-                    className="flex flex-col gap-2 px-6 py-3 sm:flex-row sm:items-center sm:justify-between"
+                    className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div className="flex flex-col gap-0.5">
-                      <div className="flex items-center gap-2">
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                         <span className="text-sm font-medium">{rule.name}</span>
                         <span className="text-xs text-muted-foreground">
                           · {earningTypeLabel[rule.calculationType] ?? rule.calculationType}
@@ -106,38 +126,28 @@ export function SiteRulesTab({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center justify-end gap-2">
                       {isBusy && (
                         <Loader2
-                          className="h-4 w-4 animate-spin text-muted-foreground"
+                          className="size-4 animate-spin text-muted-foreground"
                           aria-label={`Menyimpan ${rule.name}`}
                         />
                       )}
                       {isEnabled && (
-                        <Select
-                          value={assigned?.positionId ?? 'ALL'}
+                        <PositionMultiSelect
+                          positions={data.positions}
+                          value={positionIds}
                           disabled={isLocked || isBusy}
-                          onValueChange={(val) =>
+                          ariaLabel={`Pilih jabatan untuk ${rule.name}`}
+                          onApply={(nextIds) =>
                             handleToggle({
                               kind: 'earning',
                               ruleId: rule.id,
                               enabled: true,
-                              positionId: val === 'ALL' ? null : val,
+                              positionIds: nextIds,
                             })
                           }
-                        >
-                          <SelectTrigger className="h-8 w-[150px] text-xs">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="ALL">Semua Jabatan</SelectItem>
-                            {data.positions.map((pos) => (
-                              <SelectItem key={pos.id} value={pos.id}>
-                                {pos.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        />
                       )}
                       <Switch
                         checked={isEnabled}
@@ -148,7 +158,7 @@ export function SiteRulesTab({
                             kind: 'earning',
                             ruleId: rule.id,
                             enabled: checked,
-                            positionId: assigned?.positionId ?? null,
+                            positionIds: checked ? null : undefined,
                           })
                         }
                       />
@@ -173,15 +183,17 @@ export function SiteRulesTab({
           ) : (
             <div className="divide-y border-t">
               {data.siteRules.masterDeductions.map((rule) => {
-                const isEnabled = deductionAssignSet.has(rule.id)
+                const { isEnabled, positionIds } = resolveAssignedPositions(
+                  deductionByRule.get(rule.id) ?? [],
+                )
                 const isBusy = Boolean(busyKeys[`deduction-${rule.id}`])
 
                 return (
                   <div
                     key={rule.id}
-                    className="flex items-center justify-between gap-4 px-6 py-3"
+                    className="flex flex-col gap-2 px-5 py-3 sm:flex-row sm:items-center sm:justify-between"
                   >
-                    <div className="flex flex-col gap-0.5">
+                    <div className="flex min-w-0 flex-col gap-0.5">
                       <div className="text-sm font-medium">{rule.name}</div>
                       <div className="text-xs tabular-nums text-red-600">
                         {rule.deductionType === 'percentage'
@@ -189,11 +201,28 @@ export function SiteRulesTab({
                           : `- ${formatCurrency(rule.value)} / bulan`}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+
+                    <div className="flex shrink-0 items-center justify-end gap-2">
                       {isBusy && (
                         <Loader2
-                          className="h-4 w-4 animate-spin text-muted-foreground"
+                          className="size-4 animate-spin text-muted-foreground"
                           aria-label={`Menyimpan ${rule.name}`}
+                        />
+                      )}
+                      {isEnabled && (
+                        <PositionMultiSelect
+                          positions={data.positions}
+                          value={positionIds}
+                          disabled={isLocked || isBusy}
+                          ariaLabel={`Pilih jabatan untuk ${rule.name}`}
+                          onApply={(nextIds) =>
+                            handleToggle({
+                              kind: 'deduction',
+                              ruleId: rule.id,
+                              enabled: true,
+                              positionIds: nextIds,
+                            })
+                          }
                         />
                       )}
                       <Switch
@@ -205,6 +234,7 @@ export function SiteRulesTab({
                             kind: 'deduction',
                             ruleId: rule.id,
                             enabled: checked,
+                            positionIds: checked ? null : undefined,
                           })
                         }
                       />

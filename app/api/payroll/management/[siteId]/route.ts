@@ -160,6 +160,7 @@ export async function GET(
       }),
       prisma.deductionRuleSiteAssignment.findMany({
         where: { siteId: site.id },
+        include: { position: { select: { id: true, value: true } } },
       }),
       prisma.payrollBonus.findMany({
         where: { payrollPeriodId: period.id },
@@ -301,6 +302,8 @@ export async function GET(
         deductionAssignments: deductionAssignments.map((a) => ({
           id: a.id,
           deductionRuleId: a.deductionRuleId,
+          positionId: a.positionId,
+          positionName: a.position?.value ?? null,
         })),
       },
       adjustments: bonuses.map((b) => ({

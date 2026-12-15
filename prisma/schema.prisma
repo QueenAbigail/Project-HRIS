@@ -334,9 +334,10 @@ model MasterData {
   category        String
   value           String
   isActive        Boolean          @default(true)
-  users              User[]                     @relation("UserPosition")
-  payrollEarnings    PayrollEarning[]           @relation("EarningPosition")
-  earningAssignments PayrollEarningAssignment[] @relation("EarningAssignmentPosition")
+  users                User[]                        @relation("UserPosition")
+  payrollEarnings      PayrollEarning[]              @relation("EarningPosition")
+  earningAssignments   PayrollEarningAssignment[]    @relation("EarningAssignmentPosition")
+  deductionAssignments DeductionRuleSiteAssignment[] @relation("DeductionAssignmentPosition")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -847,19 +848,22 @@ model DeductionRule {
   @@map("payroll_deduction_rules")
 }
 
-// TABLE 3b: Assign reusable deduction rules to the sites that use them
+// TABLE 3b: Assign reusable deduction rules to the sites that use them (and optional position)
 model DeductionRuleSiteAssignment {
   id              String        @id @default(cuid())
   deductionRuleId String
   siteId          String
+  positionId      String?
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
   deductionRule DeductionRule @relation(fields: [deductionRuleId], references: [id], onDelete: Cascade)
   site          Site          @relation(fields: [siteId], references: [id], onDelete: Cascade)
+  position      MasterData?   @relation("DeductionAssignmentPosition", fields: [positionId], references: [id], onDelete: SetNull)
 
-  @@unique([deductionRuleId, siteId])
   @@index([siteId])
+  @@index([deductionRuleId])
+  @@index([positionId])
   @@map("payroll_deduction_assignments")
 }
 

@@ -148,6 +148,8 @@ export interface SiteDetailResponse {
     deductionAssignments: Array<{
       id: string
       deductionRuleId: string
+      positionId: string | null
+      positionName: string | null
     }>
   }
   adjustments: SiteAdjustmentItem[]

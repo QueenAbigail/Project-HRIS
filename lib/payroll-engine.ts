@@ -972,15 +972,20 @@ export async function syncSitePayrollCalculations(options: {
     const overtimeEarnings =
       fixedOtAmount + holidayOtAmount + bkoOtAmount + empBonuses.overtimeAdjTotal
 
-    // Site Earning Assignments
-    const applicableEarnings = earningAssignments.filter(
-      (ea) =>
+    // Site Earning Assignments (deduplicate by ruleId so multi-position rows never double-count)
+    const applicableEarningsMap = new Map<string, (typeof earningAssignments)[number]>()
+    for (const ea of earningAssignments) {
+      if (
         ea.earningRule.status === 'active' &&
         ea.earningRule.effectiveFrom <= window.endDate &&
         (!ea.earningRule.effectiveTo || ea.earningRule.effectiveTo >= window.startDate) &&
-        (ea.positionId === null || ea.positionId === emp.positionId),
-    )
-    const earningsItems = applicableEarnings.map((ea) => {
+        (ea.positionId === null || (emp.positionId !== null && ea.positionId === emp.positionId)) &&
+        !applicableEarningsMap.has(ea.earningRule.id)
+      ) {
+        applicableEarningsMap.set(ea.earningRule.id, ea)
+      }
+    }
+    const earningsItems = Array.from(applicableEarningsMap.values()).map((ea) => {
       const unitAmount = Number(ea.earningRule.amount)
       const calcAmount =
         ea.earningRule.calculationType === 'fixed_monthly'
@@ -996,11 +1001,18 @@ export async function syncSitePayrollCalculations(options: {
     })
     const earningsAmount = earningsItems.reduce((sum, x) => sum + x.calculatedAmount, 0)
 
-    // Site Deduction Assignments (percentage uses Base Salary only!)
-    const applicableDeductions = deductionAssignments.filter(
-      (da) => da.deductionRule.status === 'active',
-    )
-    const deductionItems = applicableDeductions.map((da) => {
+    // Site Deduction Assignments (percentage uses Base Salary only; filtered by positionId & deduplicated)
+    const applicableDeductionsMap = new Map<string, (typeof deductionAssignments)[number]>()
+    for (const da of deductionAssignments) {
+      if (
+        da.deductionRule.status === 'active' &&
+        (da.positionId === null || (emp.positionId !== null && da.positionId === emp.positionId)) &&
+        !applicableDeductionsMap.has(da.deductionRule.id)
+      ) {
+        applicableDeductionsMap.set(da.deductionRule.id, da)
+      }
+    }
+    const deductionItems = Array.from(applicableDeductionsMap.values()).map((da) => {
       const val = Number(da.deductionRule.value)
       const calcAmount =
         da.deductionRule.deductionType === 'percentage'

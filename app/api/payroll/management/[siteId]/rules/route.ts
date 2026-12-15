@@ -14,6 +14,7 @@ const toggleRuleSchema = z.object({
   kind: z.enum(['earning', 'deduction']),
   ruleId: z.string().min(1),
   positionId: z.string().min(1).nullable().optional(),
+  positionIds: z.array(z.string().min(1)).nullable().optional(),
   enabled: z.boolean(),
   monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
 })
@@ -35,9 +36,30 @@ export async function POST(
   }
 
   try {
-    const { kind, ruleId, enabled, positionId } = parsed.data
+    const { kind, ruleId, enabled, positionId, positionIds } = parsed.data
 
-    const [site, rule] = await Promise.all([
+    // Normalize target positions: null = Semua Jabatan, string[] = specific positions
+    let targetPositionIds: string[] | null = null
+    if (enabled) {
+      if (positionIds !== undefined) {
+        if (positionIds === null) {
+          targetPositionIds = null
+        } else {
+          const uniqueIds = Array.from(new Set(positionIds))
+          if (uniqueIds.length === 0) {
+            return NextResponse.json(
+              { error: 'Pilih minimal 1 jabatan atau Semua Jabatan.' },
+              { status: 400 },
+            )
+          }
+          targetPositionIds = uniqueIds
+        }
+      } else if (positionId !== undefined) {
+        targetPositionIds = positionId === null ? null : [positionId]
+      }
+    }
+
+    const [site, rule, validPositions] = await Promise.all([
       prisma.site.findUnique({
         where: { id: siteId },
         select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
@@ -51,7 +73,14 @@ export async function POST(
             where: { id: ruleId },
             select: { id: true, name: true },
           }),
+      targetPositionIds && targetPositionIds.length > 0
+        ? prisma.masterData.findMany({
+            where: { id: { in: targetPositionIds }, category: 'position' },
+            select: { id: true, value: true },
+          })
+        : Promise.resolve([]),
     ])
+
     if (!site) return NextResponse.json({ error: 'Site not found' }, { status: 404 })
     if (!rule) {
       return NextResponse.json(
@@ -59,6 +88,14 @@ export async function POST(
         { status: 404 },
       )
     }
+    if (targetPositionIds && validPositions.length !== targetPositionIds.length) {
+      return NextResponse.json({ error: 'Jabatan tidak ditemukan' }, { status: 400 })
+    }
+
+    const scopeLabel =
+      targetPositionIds === null
+        ? 'Semua Jabatan'
+        : validPositions.map((p) => p.value).join(', ')
 
     const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
       monthKey: parsed.data.monthKey,
@@ -79,30 +116,38 @@ export async function POST(
       }
 
       if (kind === 'earning') {
+        const existingCount = await tx.payrollEarningAssignment.count({
+          where: { siteId, earningRuleId: ruleId },
+        })
+        await tx.payrollEarningAssignment.deleteMany({
+          where: { siteId, earningRuleId: ruleId },
+        })
+
         if (enabled) {
-          const existing = await tx.payrollEarningAssignment.findFirst({
-            where: { siteId, earningRuleId: ruleId },
-            select: { id: true },
-          })
-          if (existing) {
-            await tx.payrollEarningAssignment.update({
-              where: { id: existing.id },
-              data: { positionId: positionId ?? null },
-            })
-          } else {
+          if (targetPositionIds === null) {
             await tx.payrollEarningAssignment.create({
               data: {
                 siteId,
                 earningRuleId: ruleId,
-                positionId: positionId ?? null,
+                positionId: null,
               },
             })
+          } else {
+            await tx.payrollEarningAssignment.createMany({
+              data: targetPositionIds.map((pid) => ({
+                siteId,
+                earningRuleId: ruleId,
+                positionId: pid,
+              })),
+            })
           }
-        } else {
-          await tx.payrollEarningAssignment.deleteMany({
-            where: { siteId, earningRuleId: ruleId },
-          })
         }
+
+        const actionText = !enabled
+          ? 'Menonaktifkan'
+          : existingCount > 0
+            ? 'Memperbarui jabatan'
+            : 'Mengaktifkan'
 
         await tx.payrollAuditLog.create({
           data: {
@@ -111,21 +156,44 @@ export async function POST(
             actorId: user.id,
             actorName: user.name,
             action: 'UPDATE_SITE_RULE',
-            summary: `${enabled ? 'Mengaktifkan' : 'Menonaktifkan'} Earning "${rule.name}" di site ${site.code}.`,
+            summary: enabled
+              ? `${actionText} Earning "${rule.name}" di site ${site.code} (${scopeLabel}).`
+              : `${actionText} Earning "${rule.name}" di site ${site.code}.`,
           },
         })
       } else {
+        const existingCount = await tx.deductionRuleSiteAssignment.count({
+          where: { siteId, deductionRuleId: ruleId },
+        })
+        await tx.deductionRuleSiteAssignment.deleteMany({
+          where: { siteId, deductionRuleId: ruleId },
+        })
+
         if (enabled) {
-          await tx.deductionRuleSiteAssignment.upsert({
-            where: { deductionRuleId_siteId: { deductionRuleId: ruleId, siteId } },
-            create: { deductionRuleId: ruleId, siteId },
-            update: {},
-          })
-        } else {
-          await tx.deductionRuleSiteAssignment.deleteMany({
-            where: { siteId, deductionRuleId: ruleId },
-          })
+          if (targetPositionIds === null) {
+            await tx.deductionRuleSiteAssignment.create({
+              data: {
+                siteId,
+                deductionRuleId: ruleId,
+                positionId: null,
+              },
+            })
+          } else {
+            await tx.deductionRuleSiteAssignment.createMany({
+              data: targetPositionIds.map((pid) => ({
+                siteId,
+                deductionRuleId: ruleId,
+                positionId: pid,
+              })),
+            })
+          }
         }
+
+        const actionText = !enabled
+          ? 'Menonaktifkan'
+          : existingCount > 0
+            ? 'Memperbarui jabatan'
+            : 'Mengaktifkan'
 
         await tx.payrollAuditLog.create({
           data: {
@@ -134,7 +202,9 @@ export async function POST(
             actorId: user.id,
             actorName: user.name,
             action: 'UPDATE_SITE_RULE',
-            summary: `${enabled ? 'Mengaktifkan' : 'Menonaktifkan'} Deduction "${rule.name}" di site ${site.code}.`,
+            summary: enabled
+              ? `${actionText} Deduction "${rule.name}" di site ${site.code} (${scopeLabel}).`
+              : `${actionText} Deduction "${rule.name}" di site ${site.code}.`,
           },
         })
       }

@@ -523,7 +523,7 @@ export default function SitePayrollDetailsPage({
     kind: 'earning' | 'deduction'
     ruleId: string
     enabled: boolean
-    positionId?: string | null
+    positionIds?: string[] | null
   }) => {
     if (!data) return
     setBanner(null)
