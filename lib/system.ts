@@ -19,10 +19,11 @@ export async function getCurrentUserRole(): Promise<string | null> {
 
     const user = await prisma.user.findUnique({
       where: { email },
-      select: { role: true }
+      select: { role: true, status: true, allowWebAppAccess: true }
     })
 
-    return user?.role || null
+    if (!user || user.status !== 'ACTIVE' || !user.allowWebAppAccess) return null
+    return user.role || null
   } catch (error) {
     console.error('[v0] Failed to fetch user role:', error)
     return null
@@ -42,7 +43,8 @@ export const getCurrentUser = cache(async (): Promise<User | null> => {
       }
     })
 
-    return user || null
+    if (!user || user.status !== 'ACTIVE' || !user.allowWebAppAccess) return null
+    return user
   } catch (error) {
     console.error('[v0] Failed to fetch current user:', error)
     return null

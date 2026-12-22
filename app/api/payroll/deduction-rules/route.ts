@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import { deductionRuleInputSchema, serializeDeductionRule } from '@/lib/deduction-rules'
+import { getDeductionRulesData } from '@/lib/payroll-preload'
 
 async function access() {
   const user = await getCurrentUser()
@@ -14,8 +15,7 @@ async function access() {
 export async function GET() {
   const denied = await access(); if (denied) return denied
   try {
-    const rules = await prisma.deductionRule.findMany({ orderBy: [{ type: 'asc' }, { name: 'asc' }] })
-    return NextResponse.json({ rules: rules.map(serializeDeductionRule) })
+    return NextResponse.json(await getDeductionRulesData())
   } catch (error) {
     console.error('[v0] Failed to fetch deduction rules:', error)
     return NextResponse.json({ error: 'Failed to fetch deduction rules' }, { status: 500 })

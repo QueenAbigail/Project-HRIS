@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
-import { firstOfMonth, summarizeSiteWage, todayInJakarta, toDbDate } from '@/lib/salary-base'
-import { salaryRuleInputSchema, summarizeRules } from '@/lib/salary-rules'
+import { firstOfMonth, todayInJakarta, toDbDate } from '@/lib/salary-base'
+import { salaryRuleInputSchema } from '@/lib/salary-rules'
+import { getSalaryRulesData } from '@/lib/payroll-preload'
 
 async function access() {
   const user = await getCurrentUser()
@@ -14,68 +15,7 @@ async function access() {
 export async function GET() {
   const denied = await access(); if (denied) return denied
   try {
-    const today = todayInJakarta()
-    const [sites, masterPositions, rules, headcount] = await Promise.all([
-      prisma.site.findMany({
-        orderBy: { name: 'asc' },
-        select: { id: true, name: true, code: true, salaryBases: true },
-      }),
-      prisma.masterData.findMany({ where: { category: 'position' }, orderBy: { value: 'asc' } }),
-      prisma.salaryRule.findMany(),
-      prisma.user.groupBy({
-        by: ['siteId', 'positionId'],
-        where: { status: 'ACTIVE', positionId: { not: null } },
-        _count: { _all: true },
-      }),
-    ])
-
-    const nameById = new Map(masterPositions.map((p) => [p.id, p.value]))
-
-    const employeesBySite = new Map<string, Map<string, number>>()
-    for (const row of headcount) {
-      const positionId = row.positionId
-      if (!positionId) continue
-      const counts = employeesBySite.get(row.siteId) ?? new Map<string, number>()
-      counts.set(positionId, (counts.get(positionId) ?? 0) + row._count._all)
-      employeesBySite.set(row.siteId, counts)
-    }
-
-    const result = sites.map((site) => {
-      const wage = summarizeSiteWage(site, today)
-      const siteBaseSalary = wage.current?.minimumWage ?? null
-      const counts = employeesBySite.get(site.id) ?? new Map<string, number>()
-      const siteRules = rules.filter((r) => r.siteId === site.id)
-
-      const positionIds = new Set<string>([...counts.keys(), ...siteRules.map((r) => r.positionId)])
-      const positionRows = [...positionIds]
-        .filter((id) => nameById.has(id))
-        .map((positionId) => ({
-          positionId,
-          positionName: nameById.get(positionId)!,
-          employeeCount: counts.get(positionId) ?? 0,
-          ...summarizeRules(
-            siteRules.filter((r) => r.positionId === positionId),
-            today,
-            siteBaseSalary,
-            wage.scheduled,
-          ),
-        }))
-        .sort((a, b) => a.positionName.localeCompare(b.positionName))
-
-      return {
-        siteId: site.id,
-        siteName: site.name,
-        siteCode: site.code,
-        minimumWage: siteBaseSalary,
-        rows: positionRows,
-      }
-    })
-
-    return NextResponse.json({
-      today,
-      sites: result,
-      positions: masterPositions.filter((p) => p.isActive).map((p) => ({ id: p.id, name: p.value })),
-    })
+    return NextResponse.json(await getSalaryRulesData())
   } catch (error) {
     console.error('[v0] Failed to fetch salary rules:', error)
     return NextResponse.json({ error: 'Failed to fetch position salaries' }, { status: 500 })
