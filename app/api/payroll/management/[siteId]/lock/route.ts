@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   buildSiteValidationIssues,
+  checkSitePayrollStaleness,
   ensureSitePeriod,
   isValidMonthKey,
   resolveSitePeriodWindow,
@@ -90,12 +91,34 @@ export async function POST(
         return { status: 'already_locked' as const }
       }
 
-      const [activeEmployeesCount, calcCount] = await Promise.all([
-        tx.user.count({ where: { siteId: freshSite.id, status: 'ACTIVE' } }),
-        tx.payrollCalculation.count({ where: { payrollPeriodId: freshPeriod.id } }),
+      const [activeEmployees, calcs] = await Promise.all([
+        tx.user.findMany({
+          where: { siteId: freshSite.id, status: 'ACTIVE' },
+          select: { id: true },
+        }),
+        tx.payrollCalculation.findMany({
+          where: { payrollPeriodId: freshPeriod.id },
+          select: { userId: true, calculatedAt: true },
+        }),
       ])
-      if (activeEmployeesCount > 0 && calcCount === 0) {
+      if (activeEmployees.length > 0 && calcs.length === 0) {
         return { status: 'not_synced' as const }
+      }
+      const calcUserIds = new Set(calcs.map((c) => c.userId))
+      const missingCount = activeEmployees.filter((emp) => !calcUserIds.has(emp.id)).length
+      if (missingCount > 0) {
+        return { status: 'incomplete' as const, missingCount }
+      }
+      const isStale = await checkSitePayrollStaleness({
+        siteId: freshSite.id,
+        window: freshWindow,
+        periodId: freshPeriod.id,
+        periodNotes: lockedCheck.notes,
+        calculations: calcs,
+        db: tx,
+      })
+      if (isStale) {
+        return { status: 'stale' as const }
       }
 
       const freshIssues = await buildSiteValidationIssues(freshSite.id, freshWindow, lockedCheck.notes, tx)
@@ -112,6 +135,8 @@ export async function POST(
           approvedAt: now,
           lockedBy: user.id,
           lockedAt: now,
+          startDate: freshWindow.startDate,
+          endDate: freshWindow.endDate,
         },
       })
       if (claim.count === 0) return { status: 'already_locked' as const }
@@ -151,6 +176,18 @@ export async function POST(
     if (outcome.status === 'not_synced') {
       return NextResponse.json(
         { error: 'Periode belum memiliki perhitungan gaji. Jalankan Sync App terlebih dahulu sebelum Finalize & Lock.' },
+        { status: 409 },
+      )
+    }
+    if (outcome.status === 'incomplete') {
+      return NextResponse.json(
+        { error: `Masih ada ${outcome.missingCount} karyawan aktif yang belum memiliki perhitungan gaji. Jalankan Sync App terlebih dahulu.` },
+        { status: 409 },
+      )
+    }
+    if (outcome.status === 'stale') {
+      return NextResponse.json(
+        { error: 'Data sumber payroll berubah sejak sync terakhir. Jalankan Sync App terlebih dahulu sebelum Finalize & Lock.' },
         { status: 409 },
       )
     }

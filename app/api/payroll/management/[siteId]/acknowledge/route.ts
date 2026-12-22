@@ -5,6 +5,7 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import {
   ensureSitePeriod,
+  isValidMonthKey,
   parsePeriodNotesMeta,
   resolveSitePeriodWindow,
 } from '@/lib/payroll-engine'
@@ -22,7 +23,7 @@ const ackSchema = z.object({
     )
     .min(1),
   note: z.string().max(300).optional(),
-  monthKey: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+  monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
 })
 
 export async function POST(
@@ -107,6 +108,9 @@ export async function POST(
 
     return NextResponse.json({ ok: true, acknowledgedIssues })
   } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Invalid monthKey')) {
+      return NextResponse.json({ error: 'Invalid monthKey' }, { status: 400 })
+    }
     if (err instanceof Error && err.message === 'LOCKED') {
       return NextResponse.json(
         { error: 'Periode sudah Finalized & Locked. Acknowledgement tidak dapat diubah.' },

@@ -1299,6 +1299,7 @@ export async function syncSitePayrollCalculations(options: {
         )
         WHERE pc."payrollPeriodId" = ${period.id}
           AND pc."userId" = v.user_id
+          AND (pc."source" = 'auto' OR ${Boolean(options.forceOverwriteEdited)}::boolean)
       `
     }
 
@@ -1376,29 +1377,21 @@ export async function syncSitePayrollCalculations(options: {
     return persistPrepared(tx, site, window, period, freshPeriod, prepared)
   }
 
-  const site =
-    options.preloadedSite ??
-    (await prisma.site.findUnique({
-      where: { id: options.siteId },
-      select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
-    }))
-  if (!site) throw new Error('Site not found')
-
-  const window =
-    options.preloadedWindow ??
-    (await resolveSitePeriodWindow(site.id, site.cutoffDay, {
-      monthKey: options.monthKey,
-    }))
-  const period = await ensureSitePeriod(site.id, window)
-  if (period.lockedAt) {
-    throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
-  }
-
-  const prepared = await computeAndPrepare(prisma, site, window, period.id)
-
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT id FROM sites WHERE id = ${options.siteId} FOR UPDATE`
+      const site = await tx.site.findUnique({
+        where: { id: options.siteId },
+        select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
+      })
+      if (!site) throw new Error('Site not found')
+
+      const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
+        monthKey: options.monthKey,
+        db: tx,
+      })
+      const period = await ensureSitePeriod(site.id, window, tx)
+
       await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
       const freshPeriod = await tx.payrollPeriod.findUnique({
         where: { id: period.id },
@@ -1407,6 +1400,8 @@ export async function syncSitePayrollCalculations(options: {
       if (!freshPeriod || freshPeriod.lockedAt) {
         throw new Error('Periode sudah Finalized & Locked. Sync diblokir untuk mencegah perubahan backdate.')
       }
+
+      const prepared = await computeAndPrepare(tx, site, window, period.id)
       return persistPrepared(tx, site, window, period, freshPeriod, prepared)
     },
     { timeout: 30000 },

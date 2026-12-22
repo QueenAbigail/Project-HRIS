@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
@@ -130,6 +131,12 @@ export async function PATCH(
           positionAllowance: parsed.data.positionAllowance,
           earningsAmount: parsed.data.earningsAmount,
           overtimeEarnings: parsed.data.overtimeEarnings,
+          fixedOtHours: 0,
+          holidayOtHours: 0,
+          bkoOtHours: 0,
+          earningsSnapshot: Prisma.DbNull,
+          deductionsSnapshot: Prisma.DbNull,
+          overtimeSnapshot: Prisma.DbNull,
           totalDeductions: parsed.data.totalDeductions,
           grossSalary,
           netPay,
@@ -189,10 +196,13 @@ export async function DELETE(
 
       const [site, targetEmp] = await Promise.all([
         tx.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
-        tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, siteId: true } }),
+        tx.user.findUnique({ where: { id: userId }, select: { id: true, name: true, siteId: true, status: true } }),
       ])
       if (!site || !targetEmp || targetEmp.siteId !== siteId) {
         throw new Error('NOT_FOUND')
+      }
+      if (targetEmp.status !== 'ACTIVE') {
+        throw new Error('INACTIVE_EMPLOYEE')
       }
 
       const window = await resolveSitePeriodWindow(site.id, site.cutoffDay, {
@@ -240,6 +250,12 @@ export async function DELETE(
   } catch (err) {
     if (err instanceof Error && err.message === 'NOT_FOUND') {
       return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
+    }
+    if (err instanceof Error && err.message === 'INACTIVE_EMPLOYEE') {
+      return NextResponse.json(
+        { error: 'Karyawan non-aktif tidak dapat di-reset ke perhitungan otomatis agar data payroll tidak hilang.' },
+        { status: 409 },
+      )
     }
     if (err instanceof Error && err.message === 'LOCKED') {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })

@@ -60,6 +60,15 @@ export async function PATCH(
           throw new Error('LOCKED')
         }
 
+        const lockedAfter = await tx.payrollPeriod.findFirst({
+          where: { siteId, month: { gt: currentWin.monthDate }, lockedAt: { not: null } },
+          orderBy: { month: 'asc' },
+          select: { month: true },
+        })
+        if (lockedAfter) {
+          throw new Error('NEXT_PERIOD_LOCKED')
+        }
+
         const desiredFollowPrev = parsed.data.followPrevCutoff ?? false
         const desiredCutoff = desiredFollowPrev ? currentWin.prevCutoffDay : parsed.data.cutoffDay
 
@@ -150,7 +159,7 @@ export async function PATCH(
 
         // Update site.cutoffDay to the latest period's cutoff so brand-new months default smoothly
         const latestLockedAfter = await tx.payrollPeriod.findFirst({
-          where: { siteId, month: { gt: window.monthDate } },
+          where: { siteId, month: { gt: window.monthDate }, lockedAt: { not: null } },
           orderBy: { month: 'desc' },
           select: { month: true },
         })
@@ -200,6 +209,12 @@ export async function PATCH(
   } catch (err) {
     if (err instanceof Error && err.message === 'SITE_NOT_FOUND') {
       return NextResponse.json({ error: 'Site not found' }, { status: 404 })
+    }
+    if (err instanceof Error && err.message === 'NEXT_PERIOD_LOCKED') {
+      return NextResponse.json(
+        { error: 'Periode berikutnya sudah Finalized & Locked. Cut-off periode ini tidak dapat diubah agar rentang tanggal tidak bertabrakan.' },
+        { status: 409 },
+      )
     }
     if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json(

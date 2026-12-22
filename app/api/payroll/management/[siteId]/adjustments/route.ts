@@ -40,7 +40,7 @@ export async function POST(
 
       const [site, targetEmp] = await Promise.all([
         tx.site.findUnique({ where: { id: siteId }, select: { id: true, code: true, cutoffDay: true } }),
-        tx.user.findUnique({ where: { id: parsed.data.userId }, select: { id: true, name: true, siteId: true } }),
+        tx.user.findUnique({ where: { id: parsed.data.userId }, select: { id: true, name: true, siteId: true, status: true } }),
       ])
       if (!site || !targetEmp || targetEmp.siteId !== siteId) {
         throw new Error('NOT_FOUND')
@@ -51,6 +51,16 @@ export async function POST(
         db: tx,
       })
       const period = await ensureSitePeriod(site.id, window, tx)
+
+      if (targetEmp.status !== 'ACTIVE') {
+        const existingCalc = await tx.payrollCalculation.findUnique({
+          where: { userId_payrollPeriodId: { userId: targetEmp.id, payrollPeriodId: period.id } },
+          select: { id: true },
+        })
+        if (!existingCalc) {
+          throw new Error('INACTIVE_EMPLOYEE')
+        }
+      }
 
       await tx.$executeRaw`SELECT id FROM payroll_periods WHERE id = ${period.id} FOR UPDATE`
       const claimed = await tx.payrollPeriod.updateMany({
@@ -133,6 +143,12 @@ export async function POST(
   } catch (err) {
     if (err instanceof Error && err.message === 'NOT_FOUND') {
       return NextResponse.json({ error: 'Employee or site not found' }, { status: 404 })
+    }
+    if (err instanceof Error && err.message === 'INACTIVE_EMPLOYEE') {
+      return NextResponse.json(
+        { error: 'Adjustment tidak dapat ditambahkan untuk karyawan non-aktif tanpa baris payroll pada periode ini.' },
+        { status: 409 },
+      )
     }
     if (err instanceof Error && (err.message === 'LOCKED' || err.message.includes('Finalized & Locked'))) {
       return NextResponse.json({ error: 'Periode sudah Finalized & Locked.' }, { status: 409 })

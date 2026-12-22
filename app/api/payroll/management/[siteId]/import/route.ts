@@ -5,17 +5,23 @@ import { getCurrentUser } from '@/lib/system'
 import { canManagePayroll } from '@/lib/authorization'
 import { ensureSitePeriod, isValidMonthKey, resolveSitePeriodWindow } from '@/lib/payroll-engine'
 
+const MAX_MONEY = 999_999_999_999.99
+
 const importRowSchema = z.object({
   employeeCode: z.string().optional(),
   name: z.string().optional(),
   effectiveDays: z.number().int().min(0).max(62).optional(),
   presentDays: z.number().int().min(0).max(62).optional(),
   alphaDays: z.number().int().min(0).max(62).optional(),
-  baseSalary: z.number().min(0).optional(),
-  overtimeEarnings: z.number().min(0).optional(),
-  earningsAmount: z.number().min(0).optional(),
-  totalDeductions: z.number().min(0).optional(),
+  baseSalary: z.number().finite().min(0).max(MAX_MONEY).optional(),
+  overtimeEarnings: z.number().finite().min(0).max(MAX_MONEY).optional(),
+  earningsAmount: z.number().finite().min(0).max(MAX_MONEY).optional(),
+  totalDeductions: z.number().finite().min(0).max(MAX_MONEY).optional(),
 })
+
+function roundMoney(value: number): number {
+  return Math.round(value)
+}
 
 const importPayloadSchema = z.object({
   monthKey: z.string().refine(isValidMonthKey, 'Invalid monthKey').optional(),
@@ -63,10 +69,15 @@ export async function POST(
         })
         if (claimed.count === 0) throw new Error('LOCKED')
 
-        const [siteUsers, salaryRules, periodBonuses] = await Promise.all([
+        const [siteUsers, salaryBase, salaryRules, periodBonuses] = await Promise.all([
           tx.user.findMany({
             where: { siteId, status: 'ACTIVE' },
             select: { id: true, employeeCode: true, name: true, positionId: true },
+          }),
+          tx.salaryBase.findFirst({
+            where: { siteId, effectiveDate: { lte: window.endDate } },
+            orderBy: { effectiveDate: 'desc' },
+            select: { id: true, minimumWage: true },
           }),
           tx.salaryRule.findMany({
             where: {
@@ -110,7 +121,7 @@ export async function POST(
           if (cat === 'overtime') {
             overtimeAdjByUser.set(b.userId, (overtimeAdjByUser.get(b.userId) ?? 0) + amt)
           } else if (cat === 'deduction') {
-            deductionAdjByUser.set(b.userId, (deductionAdjByUser.get(b.userId) ?? 0) + amt)
+            deductionAdjByUser.set(b.userId, (deductionAdjByUser.get(b.userId) ?? 0) + Math.abs(amt))
           } else {
             bonusSumByUser.set(b.userId, (bonusSumByUser.get(b.userId) ?? 0) + amt)
           }
@@ -150,28 +161,38 @@ export async function POST(
           const effectiveDays = row.effectiveDays ?? existing?.effectiveDays ?? 26
           const presentDays = row.presentDays ?? existing?.presentDays ?? 0
           const alphaDays = row.alphaDays ?? existing?.alphaDays ?? 0
-          const baseSalary =
-            row.baseSalary ??
-            (existing
-              ? Number(existing.baseSalary)
-              : matchedRule
-                ? Number(matchedRule.baseSalary)
-                : 0)
-          const positionAllowance = existing
-            ? Number(existing.positionAllowance)
-            : matchedRule
-              ? Number(matchedRule.positionAllowance)
+          const resolvedRuleBase = matchedRule
+            ? matchedRule.salaryBaseId !== null && salaryBase
+              ? Number(salaryBase.minimumWage)
+              : Number(matchedRule.minimumWage) > 0
+                ? Number(matchedRule.minimumWage)
+                : Math.max(0, Number(matchedRule.baseSalary) - Number(matchedRule.positionAllowance))
+            : salaryBase
+              ? Number(salaryBase.minimumWage)
               : 0
-          const earningsAmount = row.earningsAmount ?? Number(existing?.earningsAmount ?? 0)
-          const overtimeEarnings =
+          const baseSalary = roundMoney(
+            row.baseSalary ??
+              (existing ? Number(existing.baseSalary) : resolvedRuleBase),
+          )
+          const positionAllowance = roundMoney(
+            existing
+              ? Number(existing.positionAllowance)
+              : matchedRule
+                ? Number(matchedRule.positionAllowance)
+                : 0,
+          )
+          const earningsAmount = roundMoney(row.earningsAmount ?? Number(existing?.earningsAmount ?? 0))
+          const overtimeEarnings = roundMoney(
             row.overtimeEarnings ??
-            (existing ? Number(existing.overtimeEarnings) : overtimeAdjByUser.get(matched.id) ?? 0)
-          const totalDeductions =
+              (existing ? Number(existing.overtimeEarnings) : overtimeAdjByUser.get(matched.id) ?? 0),
+          )
+          const totalDeductions = roundMoney(
             row.totalDeductions ??
-            (existing ? Number(existing.totalDeductions) : deductionAdjByUser.get(matched.id) ?? 0)
-          const bonusAmount = existing
-            ? Number(existing.bonusAmount)
-            : bonusSumByUser.get(matched.id) ?? 0
+              (existing ? Number(existing.totalDeductions) : deductionAdjByUser.get(matched.id) ?? 0),
+          )
+          const bonusAmount = roundMoney(
+            existing ? Number(existing.bonusAmount) : bonusSumByUser.get(matched.id) ?? 0,
+          )
 
           const alphaDeduction =
             effectiveDays > 0 && alphaDays > 0 && baseSalary > 0

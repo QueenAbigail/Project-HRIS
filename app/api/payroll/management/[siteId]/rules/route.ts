@@ -107,8 +107,26 @@ export async function POST(
     await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT id FROM sites WHERE id = ${siteId} FOR UPDATE`
 
+      const freshSite = await tx.site.findUnique({
+        where: { id: siteId },
+        select: { id: true, name: true, code: true, cutoffDay: true, timezone: true },
+      })
+      if (!freshSite) {
+        throw new Error('SITE_NOT_FOUND')
+      }
+      const freshWindow = await resolveSitePeriodWindow(freshSite.id, freshSite.cutoffDay, {
+        monthKey: parsed.data.monthKey,
+        db: tx,
+      })
+      const windowUnchanged =
+        freshSite.cutoffDay === site.cutoffDay &&
+        freshWindow.startDate.getTime() === window.startDate.getTime() &&
+        freshWindow.endDate.getTime() === window.endDate.getTime() &&
+        freshWindow.cutoffDay === window.cutoffDay &&
+        freshWindow.followPrevCutoff === window.followPrevCutoff
+
       const period = await tx.payrollPeriod.findUnique({
-        where: { siteId_month: { siteId, month: window.monthDate } },
+        where: { siteId_month: { siteId, month: freshWindow.monthDate } },
         select: { id: true, lockedAt: true },
       })
       if (period?.lockedAt) {
@@ -211,13 +229,17 @@ export async function POST(
 
       await syncSitePayrollCalculations({
         siteId,
-        monthKey: window.monthKey,
+        monthKey: freshWindow.monthKey,
         actorId: user.id,
         actorName: user.name,
         tx,
-        preloadedExternal,
-        preloadedSite: site,
-        preloadedWindow: window,
+        ...(windowUnchanged
+          ? {
+              preloadedExternal,
+              preloadedSite: freshSite,
+              preloadedWindow: freshWindow,
+            }
+          : {}),
         skipSiteLock: true,
       })
     }, { timeout: 30000 })

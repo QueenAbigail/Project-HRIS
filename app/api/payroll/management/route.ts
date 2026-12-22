@@ -277,7 +277,7 @@ export async function POST(req: NextRequest) {
   }
   const monthKey = parsed.data.monthKey ?? null
   const requestedSiteIds = parsed.data.siteIds
-  const recordAuditLog = !parsed.data.background
+  const recordAuditLog = true
 
   try {
     const sites = await prisma.site.findMany({

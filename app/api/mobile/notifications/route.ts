@@ -96,11 +96,39 @@ async function verifyBearerUser(request: Request) {
   return data.user
 }
 
+async function hasExistingEntityNotification(
+  eventType: Exclude<MobileEventType, 'sos'>,
+  idKey: 'leaveId' | 'patrolId' | 'bkoId',
+  entityId: string,
+) {
+  const existing = await prisma.notification.findFirst({
+    where: {
+      AND: [
+        { metadata: { path: ['type'], equals: eventType } },
+        { metadata: { path: [idKey], equals: entityId } },
+      ],
+    },
+    select: { id: true },
+  })
+  return Boolean(existing)
+}
+
+function sanitizePushData(metadata: Prisma.InputJsonObject): Record<string, unknown> {
+  const { reason: _reason, attachmentUrl: _attachmentUrl, ...safe } = metadata
+  return safe
+}
+
 export async function POST(request: Request) {
   try {
-    const contentLength = Number(request.headers.get('content-length') || 0)
-    if (contentLength > MAX_BODY_BYTES) {
-      return NextResponse.json({ error: 'Payload too large' }, { status: 413 })
+    const contentLengthHeader = request.headers.get('content-length')
+    if (contentLengthHeader !== null) {
+      const contentLength = Number(contentLengthHeader)
+      if (!Number.isFinite(contentLength) || contentLength < 0 || contentLength > MAX_BODY_BYTES) {
+        return NextResponse.json(
+          { error: contentLength > MAX_BODY_BYTES ? 'Payload too large' : 'Invalid Content-Length header' },
+          { status: contentLength > MAX_BODY_BYTES ? 413 : 400 },
+        )
+      }
     }
 
     let authUser
@@ -117,7 +145,11 @@ export async function POST(request: Request) {
 
     let body: Record<string, unknown>
     try {
-      const parsed: unknown = await request.json()
+      const rawBody = await request.text()
+      if (Buffer.byteLength(rawBody, 'utf8') > MAX_BODY_BYTES) {
+        return NextResponse.json({ error: 'Payload too large' }, { status: 413 })
+      }
+      const parsed: unknown = JSON.parse(rawBody)
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return NextResponse.json({ error: 'Body must be a JSON object' }, { status: 400 })
       }
@@ -234,6 +266,15 @@ export async function POST(request: Request) {
       if (leave.userId !== sender.id) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
       }
+      if (leave.status !== 'Pending') {
+        return NextResponse.json({ error: 'Leave request is not pending' }, { status: 409 })
+      }
+      if (await hasExistingEntityNotification('leave', 'leaveId', leave.id)) {
+        return NextResponse.json(
+          { ok: true, eventType, deduplicated: true, createdCount: 0, pushAttemptedCount: 0, pushSentCount: 0 },
+          { status: 200 },
+        )
+      }
 
       const startDate = formatDateIso(leave.startDate)
       const endDate = formatDateIso(leave.endDate)
@@ -296,7 +337,7 @@ export async function POST(request: Request) {
           title,
           body: `${sender.name} mengajukan ${leave.leaveType} dengan Anda sebagai pengganti (${startDate}).`,
           type: 'SYSTEM',
-          metadata: { ...baseMetadata, targetAudience: 'replacement' },
+          metadata: { ...baseMetadata, reason: null, attachmentUrl: null, targetAudience: 'replacement' },
           priority: 'high',
         })
       }
@@ -318,6 +359,15 @@ export async function POST(request: Request) {
       }
       if (patrol.userId !== sender.id) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+      }
+      if (patrol.status === 'NOT_STARTED') {
+        return NextResponse.json({ error: 'Patrol has not started' }, { status: 409 })
+      }
+      if (await hasExistingEntityNotification('patrol', 'patrolId', patrol.id)) {
+        return NextResponse.json(
+          { ok: true, eventType, deduplicated: true, createdCount: 0, pushAttemptedCount: 0, pushSentCount: 0 },
+          { status: 200 },
+        )
       }
 
       const admins = await prisma.user.findMany({
@@ -380,6 +430,15 @@ export async function POST(request: Request) {
       }
       if (bko.substituteId !== sender.id) {
         return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+      }
+      if (bko.status !== 'Aktif') {
+        return NextResponse.json({ error: 'BKO assignment is not active' }, { status: 409 })
+      }
+      if (await hasExistingEntityNotification('bko', 'bkoId', bko.id)) {
+        return NextResponse.json(
+          { ok: true, eventType, deduplicated: true, createdCount: 0, pushAttemptedCount: 0, pushSentCount: 0 },
+          { status: 200 },
+        )
       }
 
       const admins = await prisma.user.findMany({
@@ -454,7 +513,7 @@ export async function POST(request: Request) {
         body: d.body,
         sound: 'default',
         priority: d.priority,
-        data: d.metadata,
+        data: sanitizePushData(d.metadata),
       }))
 
     const pushResult = await sendExpoPushMessages(pushMessages)

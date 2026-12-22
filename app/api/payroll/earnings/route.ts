@@ -82,12 +82,15 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json(serializeMasterEarning(created), { status: 201 })
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      (error.code === 'P2002' || error.code === 'P2034')
-    ) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return NextResponse.json(
         { error: 'An earning rule with this name already exists.' },
+        { status: 409 },
+      )
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      return NextResponse.json(
+        { error: 'Terjadi konflik pembaruan bersamaan. Silakan coba lagi.' },
         { status: 409 },
       )
     }

@@ -34,7 +34,7 @@ export async function POST(
       actorId: user.id,
       actorName: user.name,
       forceOverwriteEdited: Boolean(parsed.data.forceOverwriteEdited),
-      recordAuditLog: !parsed.data.background,
+      recordAuditLog: true,
     })
     return NextResponse.json({
       syncedCount: result.syncedCount,
