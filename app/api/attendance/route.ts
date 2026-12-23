@@ -303,6 +303,9 @@ export async function PATCH(request: NextRequest) {
     if ((actualCheckIn && !parsedCheckIn) || (actualCheckOut && !parsedCheckOut)) {
       return NextResponse.json({ error: 'Check-in and check-out must be valid timestamps.' }, { status: 400 })
     }
+    if (parsedCheckIn && parsedCheckOut && parsedCheckOut.getTime() <= parsedCheckIn.getTime()) {
+      return NextResponse.json({ error: 'Check-out date and time must be after check-in date and time.' }, { status: 400 })
+    }
     const validStatuses = ['PRESENT', 'LATE', 'ABSENT', 'LEAVE', 'NOT_CHECKED_IN'] as const
     if (!validStatuses.includes(status)) return NextResponse.json({ error: 'Invalid attendance status.' }, { status: 400 })
     if (notes !== null && notes !== undefined && typeof notes !== 'string') return NextResponse.json({ error: 'Notes must be text.' }, { status: 400 })

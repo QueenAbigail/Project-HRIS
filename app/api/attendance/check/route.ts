@@ -1,6 +1,18 @@
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { getCurrentUser } from '@/lib/system'
+import { getIanaTimezone, parseBusinessDate } from '@/lib/timezone'
+
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+
+function formatSiteTime(timestamp: Date, timezone?: string | null): string {
+  return new Intl.DateTimeFormat('en-GB', {
+    timeZone: getIanaTimezone(timezone),
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(timestamp)
+}
 
 export async function GET(request: Request) {
   try {
@@ -8,22 +20,36 @@ export async function GET(request: Request) {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
+    if (user.role !== 'SUPER_ADMIN' && user.role !== 'HR_ADMIN') {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+    }
 
     const { searchParams } = new URL(request.url)
     const employeeId = searchParams.get('employeeId')
     const date = searchParams.get('date')
 
-    if (!employeeId || !date) {
+    if (!employeeId || !date || !DATE_ONLY_PATTERN.test(date)) {
       return NextResponse.json(
-        { error: 'Missing employeeId or date' },
+        { error: 'Missing employeeId or valid date (YYYY-MM-DD)' },
         { status: 400 }
       )
     }
 
-    // Parse the date
-    const parsedDate = new Date(date)
+    const parsedDate = parseBusinessDate(date)
 
-    // Check if attendance record exists for this employee and date
+    if (user.role !== 'SUPER_ADMIN') {
+      const targetEmployee = await prisma.user.findUnique({
+        where: { id: employeeId },
+        select: { companyId: true },
+      })
+      if (!targetEmployee) {
+        return NextResponse.json({ hasCheckIn: false, hasCheckOut: false })
+      }
+      if (!user.companyId || targetEmployee.companyId !== user.companyId) {
+        return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
+      }
+    }
+
     const attendance = await prisma.attendance.findUnique({
       where: {
         userId_date: {
@@ -34,6 +60,7 @@ export async function GET(request: Request) {
       select: {
         actualCheckIn: true,
         actualCheckOut: true,
+        location: { select: { timezone: true } },
       },
     })
 
@@ -41,23 +68,17 @@ export async function GET(request: Request) {
       return NextResponse.json({ hasCheckIn: false, hasCheckOut: false })
     }
 
-    // Return whether check-in/check-out times exist
+    const siteTimezone = attendance.location?.timezone || 'WIB'
+
     return NextResponse.json({
       hasCheckIn: !!attendance.actualCheckIn,
       hasCheckOut: !!attendance.actualCheckOut,
+      timezone: siteTimezone,
       checkInTime: attendance.actualCheckIn
-        ? new Date(attendance.actualCheckIn).toLocaleTimeString('en-US', { 
-            hour: '2-digit', 
-            minute: '2-digit',
-            hour12: false 
-          })
+        ? formatSiteTime(new Date(attendance.actualCheckIn), siteTimezone)
         : undefined,
       checkOutTime: attendance.actualCheckOut
-        ? new Date(attendance.actualCheckOut).toLocaleTimeString('en-US', { 
-            hour: '2-digit', 
-            minute: '2-digit',
-            hour12: false 
-          })
+        ? formatSiteTime(new Date(attendance.actualCheckOut), siteTimezone)
         : undefined,
     })
   } catch (error) {

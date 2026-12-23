@@ -13,8 +13,74 @@ export const SITE_TIMEZONES: Record<SiteTimezone, string> = {
   WIT: 'Asia/Jayapura',
 }
 
+export const SITE_TIMEZONE_OFFSETS: Record<SiteTimezone, string> = {
+  WIB: '+07:00',
+  WITA: '+08:00',
+  WIT: '+09:00',
+}
+
 export function getIanaTimezone(timezone: SiteTimezone | string | null | undefined): string {
-  return SITE_TIMEZONES[timezone as SiteTimezone] || BUSINESS_TIMEZONE
+  if (timezone && timezone in SITE_TIMEZONES) {
+    return SITE_TIMEZONES[timezone as SiteTimezone]
+  }
+  if (timezone && Object.values(SITE_TIMEZONES).includes(timezone)) {
+    return timezone
+  }
+  return BUSINESS_TIMEZONE
+}
+
+export function getSiteTimezoneOffset(timezone: SiteTimezone | string | null | undefined): string {
+  if (timezone && timezone in SITE_TIMEZONE_OFFSETS) {
+    return SITE_TIMEZONE_OFFSETS[timezone as SiteTimezone]
+  }
+  if (timezone === 'Asia/Makassar') return '+08:00'
+  if (timezone === 'Asia/Jayapura') return '+09:00'
+  return '+07:00'
+}
+
+/** Combine a site-local YYYY-MM-DD date and HH:MM[:SS] time into an exact UTC Date. */
+export function parseSiteDateTime(
+  dateString: string,
+  timeString: string,
+  timezone: SiteTimezone | string | null | undefined = 'WIB'
+): Date {
+  const datePart = dateString.trim().slice(0, 10)
+  const timeMatch = timeString.trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(datePart) || !timeMatch) {
+    return new Date(Number.NaN)
+  }
+  const hh = Number(timeMatch[1])
+  const mm = Number(timeMatch[2])
+  const ss = Number(timeMatch[3] ?? '0')
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59 || ss < 0 || ss > 59) {
+    return new Date(Number.NaN)
+  }
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return new Date(`${datePart}T${pad(hh)}:${pad(mm)}:${pad(ss)}${getSiteTimezoneOffset(timezone)}`)
+}
+
+/** Format an instant as YYYY-MM-DDTHH:mm in the selected site timezone for datetime-local inputs. */
+export function formatDateTimeLocalInTimezone(
+  value: string | Date | null | undefined,
+  timezone: SiteTimezone | string | null | undefined = 'WIB'
+): string {
+  if (!value) return ''
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return getBusinessDateTime(date, timezone || 'WIB').slice(0, 16)
+}
+
+/** Parse a datetime-local value (YYYY-MM-DDTHH:mm) using the selected site timezone. */
+export function parseDateTimeLocalInTimezone(
+  value: string,
+  timezone: SiteTimezone | string | null | undefined = 'WIB'
+): Date | null {
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::(\d{2}))?$/)
+  if (!match) return null
+  const parsed = parseSiteDateTime(match[1], `${match[2]}:${match[3] ?? '00'}`, timezone)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
 }
 
 function getDateTimeFormatter(timezone: SiteTimezone | string = 'WIB') {
@@ -114,9 +180,10 @@ export function parseLocalDate(dateString: string): Date {
  * Parse a time string (HH:MM) and create a Date object
  * combined with a date string (YYYY-MM-DD)
  */
-export function parseLocalDateTime(dateString: string, timeString: string): Date {
-  const date = parseLocalDate(dateString)
-  const [hours, minutes] = timeString.split(':').map(Number)
-  date.setHours(hours, minutes, 0, 0)
-  return date
+export function parseLocalDateTime(
+  dateString: string,
+  timeString: string,
+  timezone: SiteTimezone | string | null | undefined = 'WIB'
+): Date {
+  return parseSiteDateTime(dateString, timeString, timezone)
 }

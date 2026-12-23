@@ -8,6 +8,11 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { CalendarDays, Clock3, FileText, Loader2, MapPin, UserRound } from 'lucide-react'
+import {
+  formatBusinessDate,
+  formatDateTimeLocalInTimezone,
+  parseDateTimeLocalInTimezone,
+} from '@/lib/timezone'
 
 type EditableRecord = {
   id: string
@@ -17,19 +22,12 @@ type EditableRecord = {
   status: string
   notes: string | null
   user: { name: string; department?: string | null; employeeCode?: string | null }
-  location?: { name: string; company?: { name: string } | null } | null
+  location?: { name: string; timezone?: string | null; company?: { name: string } | null } | null
 }
 
-function toLocalInput(value: string | null) {
-  if (!value) return ''
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  const pad = (part: number) => String(part).padStart(2, '0')
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-function toIso(value: string) {
-  return value ? new Date(value).toISOString() : null
+function toIso(value: string, timezone?: string | null) {
+  const parsed = value ? parseDateTimeLocalInTimezone(value, timezone) : null
+  return parsed ? parsed.toISOString() : null
 }
 
 export function AttendanceEditDialog({ record, open, onOpenChange, onSaved }: {
@@ -44,11 +42,13 @@ export function AttendanceEditDialog({ record, open, onOpenChange, onSaved }: {
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const siteTimezone = record?.location?.timezone || 'WIB'
 
   useEffect(() => {
     if (!record) return
-    setCheckIn(toLocalInput(record.actualCheckIn))
-    setCheckOut(toLocalInput(record.actualCheckOut))
+    const tz = record.location?.timezone || 'WIB'
+    setCheckIn(formatDateTimeLocalInTimezone(record.actualCheckIn, tz))
+    setCheckOut(formatDateTimeLocalInTimezone(record.actualCheckOut, tz))
     setStatus(record.status)
     setNotes(record.notes ?? '')
     setError(null)
@@ -57,13 +57,19 @@ export function AttendanceEditDialog({ record, open, onOpenChange, onSaved }: {
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!record) return
+    const checkInIso = toIso(checkIn, siteTimezone)
+    const checkOutIso = toIso(checkOut, siteTimezone)
+    if (checkInIso && checkOutIso && new Date(checkOutIso).getTime() <= new Date(checkInIso).getTime()) {
+      setError('Check-out date and time must be after check-in date and time.')
+      return
+    }
     setSaving(true)
     setError(null)
     try {
       const response = await fetch(`/api/attendance?id=${encodeURIComponent(record.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actualCheckIn: toIso(checkIn), actualCheckOut: toIso(checkOut), status, notes: notes.trim() || null }),
+        body: JSON.stringify({ actualCheckIn: checkInIso, actualCheckOut: checkOutIso, status, notes: notes.trim() || null }),
       })
       const body = await response.json().catch(() => null)
       if (!response.ok) throw new Error(body?.error || 'Attendance could not be updated.')
@@ -106,11 +112,11 @@ export function AttendanceEditDialog({ record, open, onOpenChange, onSaved }: {
               <div className="mt-4 grid gap-3 border-t pt-3 text-sm sm:grid-cols-2">
                 <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
                   <CalendarDays className="size-4 shrink-0 text-primary/70" aria-hidden="true" />
-                  <span>{new Date(record.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}</span>
+                  <span>{formatBusinessDate(record.date)}</span>
                 </div>
                 <div className="flex min-w-0 items-center gap-2 text-muted-foreground">
                   <MapPin className="size-4 shrink-0 text-primary/70" aria-hidden="true" />
-                  <span className="truncate">{record.location?.company?.name ? `${record.location.company.name} - ` : ''}{record.location?.name || 'Unknown site'}</span>
+                  <span className="truncate">{record.location?.company?.name ? `${record.location.company.name} - ` : ''}{record.location?.name || 'Unknown site'} ({siteTimezone})</span>
                 </div>
               </div>
             </div>
@@ -118,8 +124,8 @@ export function AttendanceEditDialog({ record, open, onOpenChange, onSaved }: {
         )}
         <form onSubmit={handleSubmit} className="space-y-5 px-6 py-5">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="space-y-2"><Label htmlFor="attendance-edit-check-in">Check-in</Label><Input id="attendance-edit-check-in" type="datetime-local" value={checkIn} onChange={(event) => setCheckIn(event.target.value)} /></div>
-            <div className="space-y-2"><Label htmlFor="attendance-edit-check-out">Check-out</Label><Input id="attendance-edit-check-out" type="datetime-local" value={checkOut} onChange={(event) => setCheckOut(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="attendance-edit-check-in">Check-in ({siteTimezone})</Label><Input id="attendance-edit-check-in" type="datetime-local" value={checkIn} onChange={(event) => setCheckIn(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="attendance-edit-check-out">Check-out ({siteTimezone})</Label><Input id="attendance-edit-check-out" type="datetime-local" value={checkOut} onChange={(event) => setCheckOut(event.target.value)} /></div>
             <div className="space-y-2"><Label>Status</Label><Select value={status} onValueChange={setStatus}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="PRESENT">Present</SelectItem><SelectItem value="LATE">Late</SelectItem><SelectItem value="ABSENT">Absent</SelectItem><SelectItem value="LEAVE">Leave</SelectItem><SelectItem value="NOT_CHECKED_IN">Pending</SelectItem></SelectContent></Select></div>
           </div>
           <div className="space-y-2">

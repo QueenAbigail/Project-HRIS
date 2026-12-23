@@ -15,6 +15,7 @@ export async function GET() {
         id: true,
         name: true,
         code: true,
+        timezone: true,
       },
       orderBy: {
         name: 'asc',
