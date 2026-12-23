@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getCurrentTimeGMT7, parseLocalDateTime } from '@/lib/timezone'
+import { getBusinessDateTime, getCurrentTimeGMT7, parseLocalDateTime } from '@/lib/timezone'
 
 /**
  * Cron endpoint to auto-update NOT_CHECKED_IN records to ABSENT
@@ -47,7 +47,13 @@ export async function POST(request: NextRequest) {
       select: {
         id: true,
         date: true,
+        scheduledStart: true,
         scheduledEnd: true,
+        location: {
+          select: {
+            timezone: true,
+          },
+        },
         user: {
           select: {
             name: true,
@@ -62,18 +68,26 @@ export async function POST(request: NextRequest) {
     // Filter records where scheduled end time has passed, or if it's an old pending record
     const recordsToUpdate = pendingRecords.filter(record => {
       const recordDateStr = record.date.toISOString().split('T')[0] // Convert to YYYY-MM-DD
-      const endOfDay = parseLocalDateTime(recordDateStr, '23:59:59')
+      const siteTimezone = record.location?.timezone || 'WIB'
+      const endOfDay = parseLocalDateTime(recordDateStr, '23:59:59', siteTimezone)
 
-      // If record has scheduledEnd, check if that time has passed (in GMT+7)
+      // If record has scheduledEnd, check if that time has passed in the site timezone
       if (record.scheduledEnd) {
-        const endTime = parseLocalDateTime(recordDateStr, record.scheduledEnd)
-        const shouldUpdate = now > endTime
-        
-        console.log(`[v0] Checking ${record.user.name} (${recordDateStr}): scheduled until ${record.scheduledEnd}, now is ${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}, shouldUpdate=${shouldUpdate}`)
+        const endTime = parseLocalDateTime(recordDateStr, record.scheduledEnd, siteTimezone)
+        if (record.scheduledStart) {
+          const startTime = parseLocalDateTime(recordDateStr, record.scheduledStart, siteTimezone)
+          if (!Number.isNaN(startTime.getTime()) && !Number.isNaN(endTime.getTime()) && endTime.getTime() <= startTime.getTime()) {
+            endTime.setUTCDate(endTime.getUTCDate() + 1)
+          }
+        }
+        const shouldUpdate = !Number.isNaN(endTime.getTime()) && now > endTime
+        const localNow = getBusinessDateTime(now, siteTimezone).slice(11, 16)
+
+        console.log(`[v0] Checking ${record.user.name} (${recordDateStr} ${siteTimezone}): scheduled until ${record.scheduledEnd}, now is ${localNow}, shouldUpdate=${shouldUpdate}`)
         return shouldUpdate
       }
 
-      // If no scheduledEnd (old records), mark as absent if the day has passed (GMT+7)
+      // If no scheduledEnd (old records), mark as absent if the day has passed in the site timezone
       return now > endOfDay
     })
 

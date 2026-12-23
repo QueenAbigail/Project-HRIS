@@ -269,6 +269,9 @@ export function EmployeeEditDialog({ employee, open, onOpenChange, onSave, curre
         onSave({
           ...employee!,
           ...formData,
+          allowMobileAttendance: Boolean(formData.allowMobileAttendance),
+          allowWebAccess: Boolean(formData.allowWebAccess),
+          allowWebAppAccess: Boolean(formData.allowWebAccess),
           // Keep the local employee row display value human-readable while the
           // submitted form continues to use the database site ID.
           location: savedSite

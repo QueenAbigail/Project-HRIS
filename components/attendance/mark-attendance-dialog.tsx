@@ -36,6 +36,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Clock, Check, ChevronsUpDown, Loader2, AlertCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { getBusinessDate, parseSiteDateTime } from '@/lib/timezone'
 
 type AttendanceStatus = 'PRESENT' | 'LATE' | 'ABSENT' | 'LEAVE' | 'NOT_CHECKED_IN'
 
@@ -44,7 +45,9 @@ interface MarkAttendanceFormData {
   date: string
   location: string
   status: AttendanceStatus
+  checkInDate: string
   checkInTime: string
+  checkOutDate: string
   checkOutTime: string
   notes: string
 }
@@ -61,11 +64,13 @@ interface SiteOption {
   id: string
   name: string
   code: string
+  timezone?: string | null
 }
 
 interface ExistingAttendance {
   hasCheckIn: boolean
   hasCheckOut: boolean
+  timezone?: string
   checkInTime?: string
   checkOutTime?: string
 }
@@ -84,15 +89,24 @@ export function MarkAttendanceDialog() {
   const [existingAttendance, setExistingAttendance] = useState<ExistingAttendance | null>(null)
   const [checkingAttendance, setCheckingAttendance] = useState(false)
 
+  const initialDate = getBusinessDate()
   const [formData, setFormData] = useState<MarkAttendanceFormData>({
     employeeId: '',
-    date: new Date().toISOString().split('T')[0],
+    date: initialDate,
     location: '',
     status: 'PRESENT',
+    checkInDate: initialDate,
     checkInTime: '',
+    checkOutDate: initialDate,
     checkOutTime: '',
     notes: '',
   })
+
+  const selectedSite = useMemo(
+    () => sites.find((site) => site.id === formData.location),
+    [sites, formData.location]
+  )
+  const selectedTimezone = selectedSite?.timezone || existingAttendance?.timezone || 'WIB'
 
   // Load employees and sites on mount or when dialog opens
   useEffect(() => {
@@ -181,10 +195,24 @@ export function MarkAttendanceDialog() {
     e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
   ) => {
     const { name, value } = e.target
-    setFormData((prev) => ({ ...prev, [name]: value }))
+    setError(null)
+    setFormData((prev) => {
+      if (name === 'date') {
+        const shouldSyncCheckIn = !prev.checkInDate || prev.checkInDate === prev.date
+        const shouldSyncCheckOut = !prev.checkOutDate || prev.checkOutDate === prev.date
+        return {
+          ...prev,
+          date: value,
+          checkInDate: shouldSyncCheckIn ? value : prev.checkInDate,
+          checkOutDate: shouldSyncCheckOut ? value : prev.checkOutDate,
+        }
+      }
+      return { ...prev, [name]: value }
+    })
   }
 
   const handleSelectChange = (name: string, value: string) => {
+    setError(null)
     setFormData((prev) => ({ ...prev, [name]: value }))
   }
 
@@ -210,6 +238,21 @@ export function MarkAttendanceDialog() {
       return
     }
 
+    const effectiveCheckInDate = formData.checkInDate || formData.date
+    const effectiveCheckOutDate = formData.checkOutDate || formData.date
+    if (formData.checkInTime && formData.checkOutTime) {
+      const checkInInstant = parseSiteDateTime(effectiveCheckInDate, formData.checkInTime, selectedTimezone)
+      const checkOutInstant = parseSiteDateTime(effectiveCheckOutDate, formData.checkOutTime, selectedTimezone)
+      if (
+        Number.isNaN(checkInInstant.getTime()) ||
+        Number.isNaN(checkOutInstant.getTime()) ||
+        checkOutInstant.getTime() <= checkInInstant.getTime()
+      ) {
+        setError('Check-out date and time must be after check-in date and time.')
+        return
+      }
+    }
+
     try {
       setSaving(true)
       setError(null)
@@ -224,7 +267,9 @@ export function MarkAttendanceDialog() {
           date: formData.date,
           locationId: formData.location,
           status: formData.status,
+          checkInDate: formData.checkInTime ? effectiveCheckInDate : undefined,
           checkInTime: formData.checkInTime || undefined,
+          checkOutDate: formData.checkOutTime ? effectiveCheckOutDate : undefined,
           checkOutTime: formData.checkOutTime || undefined,
           notes: formData.notes || undefined,
         }),
@@ -236,14 +281,17 @@ export function MarkAttendanceDialog() {
       }
 
       // Success - close dialog and reset form
+      const resetDate = getBusinessDate(new Date(), selectedTimezone)
       setOpen(false)
       setFormData({
         employeeId: '',
-        date: new Date().toISOString().split('T')[0],
+        date: resetDate,
         location: sites.length > 0 ? sites[0].id : '',
         status: 'PRESENT',
-        checkInTime: '06:00',
-        checkOutTime: '14:00',
+        checkInDate: resetDate,
+        checkInTime: '',
+        checkOutDate: resetDate,
+        checkOutTime: '',
         notes: '',
       })
       setSearchValue('')
@@ -403,55 +451,81 @@ export function MarkAttendanceDialog() {
 
           {/* Quaternary Section: Time Details */}
           <div className="bg-muted/40 rounded-lg p-4 space-y-3">
-            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Time Details</p>
-            
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Time Details</p>
+              <span className="text-xs font-medium text-muted-foreground">{selectedTimezone}</span>
+            </div>
+
             {/* Warnings for locked times */}
             {existingAttendance && (existingAttendance.hasCheckIn || existingAttendance.hasCheckOut) && (
               <div className="flex items-start gap-2 p-2 bg-yellow-500/10 border border-yellow-500/30 rounded text-xs">
                 <AlertCircle className="size-3.5 text-yellow-600 shrink-0 mt-0.5" />
                 <div className="text-yellow-700 space-y-0.5 leading-tight">
                   {existingAttendance.hasCheckIn && (
-                    <p>Check-in already recorded at {existingAttendance.checkInTime}</p>
+                    <p>Check-in already recorded at {existingAttendance.checkInTime} {existingAttendance.timezone || selectedTimezone}</p>
                   )}
                   {existingAttendance.hasCheckOut && (
-                    <p>Check-out already recorded at {existingAttendance.checkOutTime}</p>
+                    <p>Check-out already recorded at {existingAttendance.checkOutTime} {existingAttendance.timezone || selectedTimezone}</p>
                   )}
                 </div>
               </div>
             )}
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label htmlFor="checkInTime" className="text-xs">
-                  Check-in
+            <div className="space-y-3">
+              <div className="space-y-1.5">
+                <Label htmlFor="checkInDate" className="text-xs">
+                  Check-in Date &amp; Time ({selectedTimezone})
                   {existingAttendance?.hasCheckIn && <span className="ml-1 text-yellow-600">●</span>}
                 </Label>
-                <Input
-                  id="checkInTime"
-                  name="checkInTime"
-                  type="time"
-                  value={formData.checkInTime}
-                  onChange={handleInputChange}
-                  disabled={existingAttendance?.hasCheckIn || checkingAttendance}
-                  className="h-8 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  placeholder="--:--"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    id="checkInDate"
+                    name="checkInDate"
+                    type="date"
+                    value={formData.checkInDate}
+                    onChange={handleInputChange}
+                    disabled={existingAttendance?.hasCheckIn || checkingAttendance}
+                    className="h-8 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                  <Input
+                    id="checkInTime"
+                    name="checkInTime"
+                    type="time"
+                    value={formData.checkInTime}
+                    onChange={handleInputChange}
+                    disabled={existingAttendance?.hasCheckIn || checkingAttendance}
+                    className="h-8 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    placeholder="--:--"
+                  />
+                </div>
               </div>
-              <div className="space-y-1">
-                <Label htmlFor="checkOutTime" className="text-xs">
-                  Check-out
+              <div className="space-y-1.5">
+                <Label htmlFor="checkOutDate" className="text-xs">
+                  Check-out Date &amp; Time ({selectedTimezone})
                   {existingAttendance?.hasCheckOut && <span className="ml-1 text-yellow-600">●</span>}
                 </Label>
-                <Input
-                  id="checkOutTime"
-                  name="checkOutTime"
-                  type="time"
-                  value={formData.checkOutTime}
-                  onChange={handleInputChange}
-                  disabled={existingAttendance?.hasCheckOut || checkingAttendance}
-                  className="h-8 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                  placeholder="--:--"
-                />
+                <div className="grid grid-cols-2 gap-2">
+                  <Input
+                    id="checkOutDate"
+                    name="checkOutDate"
+                    type="date"
+                    value={formData.checkOutDate}
+                    min={formData.checkInTime ? (formData.checkInDate || formData.date) : undefined}
+                    onChange={handleInputChange}
+                    disabled={existingAttendance?.hasCheckOut || checkingAttendance}
+                    className="h-8 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                  />
+                  <Input
+                    id="checkOutTime"
+                    name="checkOutTime"
+                    type="time"
+                    value={formData.checkOutTime}
+                    onChange={handleInputChange}
+                    disabled={existingAttendance?.hasCheckOut || checkingAttendance}
+                    className="h-8 text-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                    placeholder="--:--"
+                  />
+                </div>
               </div>
             </div>
           </div>

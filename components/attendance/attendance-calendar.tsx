@@ -108,7 +108,11 @@ export function AttendanceCalendar({ siteId = 'all' }: { siteId?: string }) {
   const days = Array.from({ length: daysInMonth }, (_, i) => i + 1)
   const emptyDays = Array.from({ length: firstDay }, () => null)
 
-  const monthName = currentMonth.toLocaleString('default', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+  const monthName = new Date(Date.UTC(currentMonth.getFullYear(), currentMonth.getMonth(), 1)).toLocaleString('default', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
 
   const prevMonth = () => {
     setCurrentMonth(new Date(currentMonth.getFullYear(), currentMonth.getMonth() - 1))
@@ -215,7 +219,8 @@ export function AttendanceCalendar({ siteId = 'all' }: { siteId?: string }) {
                 {selectedDateStats ? (
                   <div className="space-y-3 bg-muted/30 rounded-lg p-4">
                     <p className="text-sm font-medium text-muted-foreground">
-                      {new Date(selectedDate).toLocaleDateString('default', {
+                      {new Date(`${selectedDate}T00:00:00.000Z`).toLocaleDateString('default', {
+                        timeZone: 'UTC',
                         weekday: 'long',
                         month: 'long',
                         day: 'numeric',
@@ -254,7 +259,8 @@ export function AttendanceCalendar({ siteId = 'all' }: { siteId?: string }) {
                 ) : (
                   <div className="text-center py-8 text-muted-foreground">
                     <p className="text-sm">
-                      {new Date(selectedDate).toLocaleDateString('default', {
+                      {new Date(`${selectedDate}T00:00:00.000Z`).toLocaleDateString('default', {
+                        timeZone: 'UTC',
                         weekday: 'long',
                         month: 'long',
                         day: 'numeric',

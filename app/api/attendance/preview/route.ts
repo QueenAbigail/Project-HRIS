@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { createClient } from '@/lib/auth'
+import { parseBusinessDate } from '@/lib/timezone'
 
 export async function POST(request: NextRequest) {
   try {
@@ -47,23 +48,23 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Generate 30-day preview
-    const start = new Date(startDate)
-    start.setHours(0, 0, 0, 0)
-    
+    // Generate 30-day preview using date-only UTC math so server timezone cannot shift dates
+    const start = parseBusinessDate(String(startDate).slice(0, 10))
+    if (Number.isNaN(start.getTime())) {
+      return NextResponse.json({ error: 'Invalid startDate format. Use YYYY-MM-DD' }, { status: 400 })
+    }
+
     const scheduledDays = []
     let scheduledCount = 0
     let offCount = 0
 
     for (let i = 0; i < previewDays; i++) {
       const currentDate = new Date(start)
-      currentDate.setDate(currentDate.getDate() + i)
-      
-      const dayOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][
-        currentDate.getDay()
-      ]
-      const dateString = currentDate.toISOString().split('T')[0]
-      const dayNum = currentDate.getDay()
+      currentDate.setUTCDate(currentDate.getUTCDate() + i)
+
+      const dayNum = currentDate.getUTCDay()
+      const dayOfWeek = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][dayNum]
+      const dateString = currentDate.toISOString().slice(0, 10)
 
       let isScheduled = true
       let shiftType = 'morning'
@@ -77,7 +78,7 @@ export async function POST(request: NextRequest) {
       } else if (pattern.type === 'ROTATING') {
         const rotatingData = pattern.rotatingPattern as any
         if (rotatingData?.sequence && rotatingData?.startDate) {
-          const patternStartDate = new Date(rotatingData.startDate)
+          const patternStartDate = parseBusinessDate(String(rotatingData.startDate).slice(0, 10))
           const daysFromStart = Math.floor(
             (currentDate.getTime() - patternStartDate.getTime()) / (1000 * 60 * 60 * 24)
           )
@@ -89,7 +90,7 @@ export async function POST(request: NextRequest) {
       } else if (pattern.type === 'MODULO') {
         const moduloData = pattern.moduloPattern as any
         if (moduloData?.sequence && moduloData?.startDate) {
-          const patternStartDate = new Date(moduloData.startDate)
+          const patternStartDate = parseBusinessDate(String(moduloData.startDate).slice(0, 10))
           const daysFromStart = Math.floor(
             (currentDate.getTime() - patternStartDate.getTime()) / (1000 * 60 * 60 * 24)
           )

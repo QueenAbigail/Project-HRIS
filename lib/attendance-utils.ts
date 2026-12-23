@@ -117,7 +117,7 @@ export function calculateLateMinutes(
 }
 
 function getScheduledMinutes(value: string | Date): number | null {
-  const match = (value instanceof Date ? value.toISOString() : value).match(/(\\d{1,2}):(\\d{2})/)
+  const match = (value instanceof Date ? value.toISOString() : value).match(/(\d{1,2}):(\d{2})/)
   if (!match) return null
   return Number(match[1]) * 60 + Number(match[2])
 }
