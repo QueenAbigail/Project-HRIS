@@ -321,23 +321,37 @@ export function AppSidebar({ user, systemSettings: propSystemSettings }: Props) 
     }
   }, [propSystemSettings])
 
-  // Fetch pending leave request count
+  // Fetch pending leave & shift swap request count
   useEffect(() => {
+    let active = true
+
     const fetchPendingLeaveCount = async () => {
       try {
-        const response = await fetch('/api/leaves/stats')
-        if (response.ok) {
+        const response = await fetch('/api/leaves/stats', { cache: 'no-store' })
+        if (response.ok && active) {
           const data = await response.json()
           setPendingLeaveCount(data.pending || 0)
         }
-      } catch (error) {
+      } catch {
       }
     }
 
-    fetchPendingLeaveCount()
-    // Refetch every 30 seconds
+    const handleLeaveUpdated = () => {
+      void fetchPendingLeaveCount()
+    }
+
+    void fetchPendingLeaveCount()
+    window.addEventListener('leaveStatusUpdated', handleLeaveUpdated)
+    window.addEventListener('leaveRequestCreated', handleLeaveUpdated)
+    // Refetch every 30 seconds for requests submitted from other clients
     const interval = setInterval(fetchPendingLeaveCount, 30000)
-    return () => clearInterval(interval)
+
+    return () => {
+      active = false
+      window.removeEventListener('leaveStatusUpdated', handleLeaveUpdated)
+      window.removeEventListener('leaveRequestCreated', handleLeaveUpdated)
+      clearInterval(interval)
+    }
   }, [])
 
   if (loading) {

@@ -20,7 +20,7 @@ export function LeaveStats() {
   const fetchStats = async () => {
     setLoadError(false)
     try {
-      const response = await fetch('/api/leaves/stats')
+      const response = await fetch('/api/leaves/stats', { cache: 'no-store' })
       if (!response.ok) throw new Error('Leave statistics request failed')
       const data = await response.json()
       setStats(data)

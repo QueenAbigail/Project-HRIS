@@ -11,8 +11,13 @@ export async function GET() {
     const now = new Date()
     const { todayStart, monthStart, monthEnd } = getBusinessDateBounds(now)
 
-    const [pending, approvedThisMonth, rejectedThisMonth, onLeaveToday] = await Promise.all([
+    const shiftSwapWhere = authorization.user.role === 'CLIENT'
+      ? { site: { companyId: authorization.user.companyId ?? '__no_company__' } }
+      : {}
+
+    const [pendingLeaves, pendingShiftSwaps, approvedThisMonth, rejectedThisMonth, onLeaveToday] = await Promise.all([
       prisma.leave.count({ where: { ...authorization.where, status: 'Pending' } }),
+      prisma.shiftSwap.count({ where: { ...shiftSwapWhere, status: 'Pending' } }),
       prisma.leave.count({
         where: {
           ...authorization.where,
@@ -37,12 +42,17 @@ export async function GET() {
       }),
     ])
 
-    return NextResponse.json({
-      pending,
-      approvedThisMonth,
-      rejectedThisMonth,
-      onLeaveToday,
-    })
+    return NextResponse.json(
+      {
+        pending: pendingLeaves + pendingShiftSwaps,
+        pendingLeaves,
+        pendingShiftSwaps,
+        approvedThisMonth,
+        rejectedThisMonth,
+        onLeaveToday,
+      },
+      { headers: { 'Cache-Control': 'no-store' } },
+    )
   } catch (error) {
     console.error('[v0] Error fetching leave stats:', error)
     return NextResponse.json({ error: 'Failed to fetch stats' }, { status: 500 })
