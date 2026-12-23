@@ -362,7 +362,7 @@ export function AttendanceTable({ siteId = 'all', dateRange = 'today', customDat
               <div className="flex w-full justify-end sm:w-64 sm:ml-auto">
                 <label htmlFor="attendance-site-filter" className="sr-only">Filter attendance by site</label>
                 <Select value={siteId} onValueChange={onSiteChange}>
-                  <SelectTrigger id="attendance-site-filter">
+                  <SelectTrigger id="attendance-site-filter" className="w-full">
                     <SelectValue placeholder={loadingSites ? 'Loading...' : 'Select site'} />
                   </SelectTrigger>
                   <SelectContent>

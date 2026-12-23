@@ -310,14 +310,15 @@ export function MarkAttendanceDialog() {
           Mark Attendance
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-[520px] max-h-[90vh] overflow-y-auto">
-        <DialogHeader className="pb-4 border-b sticky top-0 bg-background z-10">
+      <DialogContent className="flex max-h-[90vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-[520px]">
+        <DialogHeader className="shrink-0 border-b bg-background px-6 pt-6 pr-12 pb-4">
           <DialogTitle className="text-xl">Mark Attendance</DialogTitle>
           <DialogDescription className="text-xs mt-1">
             Create new or update existing attendance records
           </DialogDescription>
         </DialogHeader>
-        <form onSubmit={handleSubmit} className="space-y-4 px-0">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="flex-1 space-y-4 overflow-y-auto px-6 py-4">
           {/* Error Message */}
           {error && (
             <div className="flex items-center gap-2 p-3 bg-destructive/10 border border-destructive/30 rounded-lg">
@@ -413,7 +414,7 @@ export function MarkAttendanceDialog() {
                 value={formData.location}
                 onValueChange={(value) => handleSelectChange('location', value)}
               >
-                <SelectTrigger id="location" className="h-9">
+                <SelectTrigger id="location" className="h-9 w-full">
                   <SelectValue placeholder="Loading..." />
                 </SelectTrigger>
                 <SelectContent>
@@ -436,7 +437,7 @@ export function MarkAttendanceDialog() {
                 handleSelectChange('status', value as AttendanceStatus)
               }
             >
-              <SelectTrigger id="status" className="h-9">
+              <SelectTrigger id="status" className="h-9 w-full">
                 <SelectValue placeholder="Select status" />
               </SelectTrigger>
               <SelectContent>
@@ -543,8 +544,9 @@ export function MarkAttendanceDialog() {
               className="resize-none text-sm"
             />
           </div>
+          </div>
 
-          <DialogFooter className="gap-2 pt-3 border-t sticky bottom-0 bg-background z-10">
+          <DialogFooter className="shrink-0 gap-2 border-t bg-background px-6 py-4">
             <Button
               type="button"
               variant="outline"
