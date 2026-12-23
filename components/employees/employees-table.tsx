@@ -147,6 +147,9 @@ export function EmployeesTable({ users, isClient = false }: EmployeesTableProps)
     setEmployees(prev => 
       prev.map(emp => emp.id === updatedEmployee.id ? updatedEmployee : emp)
     )
+    setSelectedEmployee(prev =>
+      prev && prev.id === updatedEmployee.id ? updatedEmployee : prev
+    )
     setEditOpen(false)
   }
 
